@@ -5,6 +5,12 @@
 *************************************
 
 	ORG	$3000
+
+*Allow running on older DOS
+	LDA	$700
+	CMP	#'S'
+	BNE	DEFMSG
+
 ***
 	LDY	#8
 	LDA	(10),Y
@@ -13,8 +19,26 @@
 	LDA	(10),Y
 	STA	XDIVIO+2
 ***
-	LDY	#<MPRESS
-	LDA	#MEND-MPRESS
+	LDY	#10
+	LDA	(10),Y
+	CLC
+	ADC	#63
+	TAY
+
+	LDX	#254
+
+MSGL	STA	MPRESS,X
+	INX
+MSGR	LDA	(10),Y
+	INY
+	CMP	#$9B
+	BNE	MSGL
+
+	TXA
+	BPL	MMSG
+
+DEFMSG	LDA	#MEND-MPRESS
+MMSG	LDY	#<MPRESS
 	JSR	PUTS
 ***
 
@@ -24,13 +48,8 @@ START3	JSR	GETKEY
 	CMP	#27
 	BNE	START3
 
-*ESC, on older DOS, same as RETURN.
-	LDA	$700
-	CMP	#'S'
-	BNE	STRET
-
 	LDY	#1
-XDIVIO	JSR	XDIVIO
+XDIVIO	JSR	STRET	;On older DOS, just end
 
 	LDA	#MPRESS-MABORT+1
 	DTA	$2C	;Skip
@@ -52,9 +71,9 @@ GETKEY	LDA	$E420+5
 
 ****
 PABORT	LDY	#<MABORT
-PUTS	STY	$344
-	LDY	#>MABORT
-	STY	$345
+PUTS	LDX	#>MABORT
+PUTXY	STX	$345
+	STY	$344
 
 	LDX	#0
 	STA	$348
