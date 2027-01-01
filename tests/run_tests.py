@@ -999,6 +999,100 @@ TESTS_DEFS_EXTRA11 = [
 TESTS_DEFS += TESTS_DEFS_EXTRA11
 
 
+RUNPRG_BYTES = bytes.fromhex(
+    # long segment $2000-$2004: LDA #$5A; STA $A0; RTS
+    "ffff00200420a95a85a060"
+    # short segment $2010-$2014: LDA #$77; STA $A1; RTS
+    "10201420a97785a160"
+    # short segment $02E2-$02E3: INIT vector -> $2010
+    "e202e3021020"
+    # short segment $02E0-$02E1: RUN vector -> $2000
+    "e002e1020020"
+)
+PLAIN_BYTES = b"NOTBINARY"
+POINT_BYTES = b"12345678"
+
+
+def api_fixtures(b, geom):
+    b.volume = b"APIVOL  "
+    b.seq = 0x2A
+    b.random_id = 0xA5
+    b.root.add_file("RUNPRG.COM", RUNPRG_BYTES)
+    b.root.add_file("PLAIN.DAT", PLAIN_BYTES)
+    b.root.add_file("POINT.DAT", POINT_BYTES)
+
+
+def api_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": b"TEST\x9b",
+        "TEST.COM": test_com,
+        "RUNPRG.COM": RUNPRG_BYTES,
+        "PLAIN.DAT": PLAIN_BYTES,
+        "POINT.DAT": POINT_BYTES,
+        "APIT1.DAT": b"T1",
+        "APIT2.DAT": b"T2",
+        "APIHCP.TXT": b"HCPY",
+        "APPA.DAT": b"BASENEW",
+    }
+    return files, {"DOS", "APIDIR"}
+
+
+TESTS_DEFS_EXTRA12 = [
+    TestDef(
+        name="api",
+        asm="test_api.asm",
+        geoms=STANDARD_GEOMS + LARGE_GEOMS,
+        checkpoint_geoms=[],
+        fixtures=api_fixtures,
+        expected=api_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA12
+
+
+PRINT_STARTUP = (
+    b"PRINT D1:HCOPY.TXT\x9b"
+    b"TYPE D1:README.TXT\x9b"
+    b"PRINT\x9b"
+    b"TEST\x9b"
+)
+PRINT_HCOPY = (
+    b"\x9bD1:TYPE D1:README.TXT\x9b"
+    b"README CONTENT\x9b"
+    b"\x9bD1:PRINT\x9b"
+)
+
+
+def print_fixtures(b, geom):
+    b.root.add_file("README.TXT", CLI_README)
+
+
+def print_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": PRINT_STARTUP,
+        "TEST.COM": test_com,
+        "README.TXT": CLI_README,
+        "HCOPY.TXT": PRINT_HCOPY,
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA13 = [
+    TestDef(
+        name="print",
+        asm="test_cli.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=print_fixtures,
+        expected=print_expected,
+        startup=PRINT_STARTUP,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA13
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mads", default=os.environ.get("MADS", "mads"))
