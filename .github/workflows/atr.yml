@@ -27,10 +27,27 @@ jobs:
         git clone https://github.com/dmsc/mkatr.git mkatr
         make -C mkatr
 
+    - name: Download and compile atarisim
+      run: |
+        git clone https://github.com/dmsc/mini65-sim.git mini65
+        git -C mini65 checkout ff22ff4c850905173c89466a6ca0f844e80fcc90
+        git -C mini65 apply "$GITHUB_WORKSPACE/tests/patches/mini65-multidisk.patch"
+        make -C mini65
+
     - name: Build the ATR image
       run: make MADS=./mads MKATR=mkatr/mkatr
+
+    - name: Run test suite and profiles
+      run: make MADS=./mads MKATR=mkatr/mkatr ATARISIM=mini65/build/atarisim profile
 
     - uses: actions/upload-artifact@v4
       with:
         name: bwdos.atr
         path: build/bwdos.atr
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bwdos-test-profile
+        path: |
+          build/tests/atarisim-profile.prof
+          build/tests/profile-coverage.txt
