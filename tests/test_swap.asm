@@ -1,6 +1,9 @@
 *************************************
 * Disk change/swap tests (RCl $94)  *
 *************************************
+* All swaps happen with no files open on the affected drives, as required
+* by the BW-DOS documentation.  Tests verify that DOS detects the change on
+* the next OPEN and uses the new disk parameters.
 
 	ICL	"common/testlib.inc"
 
@@ -414,6 +417,7 @@ start:
 	SETEXP $30
 	JSR	t_check_a
 
+	; read GEO.DAT: 300-byte pattern spanning two 256-byte sectors
 	LDA	#<d1geo
 	STA	T_NAME
 	LDA	#>d1geo
@@ -422,35 +426,83 @@ start:
 	LDX	#$10
 	JSR	t_open
 	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_getlen
+	JSR	t_check_ok
+	LDA	T_POS
+	SETEXP <300
+	JSR	t_check_a
+	LDA	T_POS+1
+	SETEXP >300
+	JSR	t_check_a
+	LDA	T_POS+2
+	SETEXP 0
+	JSR	t_check_a
+
+	; first 128 bytes at offset 0
 	LDA	#<buf
 	STA	T_BUF
 	LDA	#>buf
 	STA	T_BUF+1
-	LDA	#11
+	LDA	#128
 	STA	T_LEN
 	LDA	#0
 	STA	T_LEN+1
 	LDX	#$10
 	JSR	t_read
 	JSR	t_check_ok
-	LDA	#<geodata
-	STA	T_PTR1
-	LDA	#>geodata
-	STA	T_PTR1+1
+	LDA	#0
+	STA	T_POS
+	STA	T_POS+1
+	STA	T_POS+2
+	LDA	#91
+	STA	T_SEED
+	LDA	#128
+	JSR	t_cmp_buf_pattern
+
+	; next 128 bytes at offset 128
 	LDA	#<buf
-	STA	T_PTR2
+	STA	T_BUF
 	LDA	#>buf
-	STA	T_PTR2+1
-	LDA	#11
+	STA	T_BUF+1
+	LDA	#128
 	STA	T_LEN
 	LDA	#0
 	STA	T_LEN+1
-	JSR	t_check_mem
+	LDX	#$10
+	JSR	t_read
+	JSR	t_check_ok
+	LDA	#128
+	JSR	t_cmp_buf_pattern
+
+	; last 44 bytes at offset 256 (second 256-byte data sector)
+	LDA	#0
+	STA	T_POS
+	LDA	#1
+	STA	T_POS+1
+	LDA	#0
+	STA	T_POS+2
+	LDX	#$10
+	JSR	t_point
+	JSR	t_check_ok
+	LDA	#<buf
+	STA	T_BUF
+	LDA	#>buf
+	STA	T_BUF+1
+	LDA	#44
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_read
+	JSR	t_check_ok
+	LDA	#44
+	JSR	t_cmp_buf_pattern
 	LDX	#$10
 	JSR	t_close
 	JSR	t_check_ok
 
-	; write new file on 256-byte geometry disk
+	; write new 300-byte file on 256-byte geometry disk
 	LDA	#<d1gwrite
 	STA	T_NAME
 	LDA	#>d1gwrite
@@ -459,11 +511,46 @@ start:
 	LDX	#$10
 	JSR	t_open
 	JSR	t_check_ok
-	LDA	#<gwritedata
+	LDA	#<buf
 	STA	T_BUF
-	LDA	#>gwritedata
+	LDA	#>buf
 	STA	T_BUF+1
-	LDA	#11
+	LDA	#0
+	STA	T_POS
+	STA	T_POS+1
+	STA	T_POS+2
+	LDA	#92
+	STA	T_SEED
+	LDA	#128
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	JSR	t_fill_pattern
+	LDA	#128
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_write
+	JSR	t_check_ok
+	LDA	#128
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	JSR	t_fill_pattern
+	LDA	#128
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_write
+	JSR	t_check_ok
+	LDA	#44
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	JSR	t_fill_pattern
+	LDA	#44
 	STA	T_LEN
 	LDA	#0
 	STA	T_LEN+1
@@ -570,6 +657,32 @@ start:
 
 	JMP	t_pass
 
+; Compare A bytes at buf with pattern at T_POS/T_SEED; advances T_POS
+t_cmp_buf_pattern:
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDA	T_LEN
+	STA	T_CHUNK
+	LDA	#<expbuf
+	STA	T_BUF
+	LDA	#>expbuf
+	STA	T_BUF+1
+	JSR	t_fill_pattern
+	LDA	T_CHUNK
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDA	#<expbuf
+	STA	T_PTR1
+	LDA	#>expbuf
+	STA	T_PTR1+1
+	LDA	#<buf
+	STA	T_PTR2
+	LDA	#>buf
+	STA	T_PTR2+1
+	JMP	t_check_mem
+
 ; Swap slots A and X using RespeQt RCl $46/$94; returns Y status
 t_swap_slots:
 	STA	T_SLOT1
@@ -653,8 +766,7 @@ alt8	DTA	C'ALT8'
 w8data	DTA	C'WRITTEN10'
 from11	DTA	C'FROM11'
 w4data	DTA	C'WRITTEN11'
-geodata	DTA	C'GEOM256DATA'
-gwritedata DTA	C'GEOMETRY256'
-buf	.ds	32
+buf	.ds	128
+expbuf	.ds	128
 
 	RUN	start

@@ -863,7 +863,7 @@ def swap_fixtures(b, unit, geom):
         b.volume = b"GEOM256 "
         b.seq = 12
         b.random_id = 0x44
-        b.root.add_file("GEO.DAT", b"GEOM256DATA")
+        b.root.add_file("GEO.DAT", atrfs.pattern_bytes(300, 91))
 
 
 def swap_expected(test_com, dos_data, slot_geoms):
@@ -876,7 +876,8 @@ def swap_expected(test_com, dos_data, slot_geoms):
         }, {"DOS"}),
         8: ({"NEW8.DAT": b"ALT8", "W8.DAT": b"WRITTEN10"}, set()),
         4: ({"SAMEVOL.DAT": b"FROM11", "W4.DAT": b"WRITTEN11"}, set()),
-        10: ({"GEO.DAT": b"GEOM256DATA", "GWRITE.DAT": b"GEOMETRY256"}, set()),
+        10: ({"GEO.DAT": atrfs.pattern_bytes(300, 91),
+              "GWRITE.DAT": atrfs.pattern_bytes(300, 92)}, set()),
     }
 
 

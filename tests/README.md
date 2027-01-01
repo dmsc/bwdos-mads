@@ -79,7 +79,7 @@ Test programs
 | `test_highsectors.asm` | Fixture files/maps near the end of the disk, high-sector bitmap access, in-place update and delete |
 | `test_meta.asm` | Rename, protect/unprotect, protected read/write/delete error behavior |
 | `test_dirfull.asm` | Maximum directory full (`DIRFLL`), erased-slot reuse |
-| `test_swap.asm` | Mid-test disk swapping via RespeQt RCl `$46/$94`: different/same-volume IDs, geometry changes, empty slots, write-back isolation |
+| `test_swap.asm` | Disk-change checks on OPEN via RespeQt RCl `$46/$94` (all files closed): different/same-volume IDs, geometry changes, empty slots, write-back isolation |
 
 Geometries covered:
 
