@@ -1093,6 +1093,47 @@ TESTS_DEFS_EXTRA13 = [
 TESTS_DEFS += TESTS_DEFS_EXTRA13
 
 
+DIRLIST_BETA = bytes((i & 0xFF) for i in range(300))
+
+
+def dirlist_fixtures(b, geom):
+    b.volume = b"LISTVOL "
+    b.root.add_file("ALPHA.DAT", b"ALPHA!")
+    b.root.add_file("PROT.DAT", b"PROTECTED", attrs=1)
+    b.root.add_file("BETA.TXT", DIRLIST_BETA)
+    dira = b.root.add_dir("DIRA")
+    dira.add_file("A.DAT", b"A")
+    sub = dira.add_dir("SUB")
+    sub.add_file("B.DAT", b"B")
+
+
+def dirlist_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": b"TEST\x9b",
+        "TEST.COM": test_com,
+        "ALPHA.DAT": b"ALPHA!",
+        "PROT.DAT": b"PROTECTED",
+        "BETA.TXT": DIRLIST_BETA,
+        "DIRA/A.DAT": b"A",
+        "DIRA/SUB/B.DAT": b"B",
+    }
+    return files, {"DOS", "DIRA", "DIRA/SUB", "NEWDIR", "NEW8"}
+
+
+TESTS_DEFS_EXTRA14 = [
+    TestDef(
+        name="dirlist",
+        asm="test_dirlist.asm",
+        geoms=STANDARD_GEOMS + LARGE_GEOMS,
+        checkpoint_geoms=[],
+        fixtures=dirlist_fixtures,
+        expected=dirlist_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA14
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mads", default=os.environ.get("MADS", "mads"))
