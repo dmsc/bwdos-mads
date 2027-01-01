@@ -1524,6 +1524,38 @@ TESTS_DEFS_EXTRA24 = [
 TESTS_DEFS += TESTS_DEFS_EXTRA24
 
 
+CLOCK_STARTUP = b"CLOCK ON\x9bTEST\x9bCLOCK OFF\x9bTEST\x9b"
+
+
+def clock_fixtures(b, geom):
+    b.root.add_file("CLOCK.COM",
+                    (ROOT / "build/disk/dos/clock.com").read_bytes())
+
+
+def clock_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": CLOCK_STARTUP,
+        "TEST.COM": test_com,
+        "CLOCK.COM": (ROOT / "build/disk/dos/clock.com").read_bytes(),
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA25 = [
+    TestDef(
+        name="clock",
+        asm="test_clock.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=clock_fixtures,
+        expected=clock_expected,
+        startup=CLOCK_STARTUP,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA25
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mads", default=os.environ.get("MADS", "mads"))

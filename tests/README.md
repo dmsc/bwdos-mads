@@ -82,7 +82,7 @@ Test programs
 | `test_dirfull.asm` | Maximum directory full (`DIRFLL`), erased-slot reuse |
 | `test_swap.asm` | Disk-change checks on OPEN via RespeQt RCl `$46/$94` (all files closed): different/same-volume IDs, geometry changes, empty slots, write-back isolation |
 | `test_cli.asm` | Command processor/batch/utility coverage: comments, leading spaces, MD/CD/TYPE/MAN/DIR/DIRS, `D:` prefix, nested `-SUB` batch, `PAUSE.COM`, batch EOF and error path (`BADCMD`), CP `PRINT` HardCopy start/stop (`print`), and invalid `BASIC` parameter error recovery (`clierrbas`) |
-| `test_api.asm` | Page 7 header/vectors, COMTAB fields, CONVDC, GETTD/SETTD and TDOVER/ODATER/OTIMER timestamps, CRNAME, XIO 40 LOAD/RUN with INIT/RUN vectors, direct DIVIO/XDIVIO HardCopy, XIO 47 CHKDSK fields/free-space accounting including sequence update on in-place writes, POINT errors, invalid XIO/open modes, wildcard exclusion, filename `/A` append, and FEXIST |
+| `test_api.asm` | Page 7 header/vectors, COMTAB fields, CONVDC, default no-op GETTD/SETTD vectors, fake GETTD hook, TDOVER/ODATER/OTIMER timestamps on create and write-close, read-only close, CRNAME, XIO 40 LOAD/RUN with INIT/RUN vectors, direct DIVIO/XDIVIO HardCopy, XIO 47 CHKDSK fields/free-space accounting including sequence update on in-place writes, POINT errors, invalid XIO/open modes, wildcard exclusion, filename `/A` append, and FEXIST |
 | `test_dirlist.asm` | Mode 6 directory listings (short `DIRS` and long `DIR` formats), single-listing limit, direct directory access via `aux+16` path and `aux+32` filename, `POINT 0` pseudo-entry metadata, directory creation by direct open, relative `<` parent path with CWD, and big-file sector-count round-up wrap |
 | `test_cprun.asm` | CP `LOAD` command, `RUN address` hex parsing, and `RUN` without parameter via `RUNLOC` |
 | `test_car.asm` | CP `CAR` command with a minimal 8K CART cartridge (`test_car_cart.asm`): cartridge START marker, ROM signature/flags and return to CP |
@@ -92,6 +92,7 @@ Test programs
 | `test_eof.asm` | HardCopy active + batch stopped: E: GETCHR EOF through EGET wrapper (`0D0C`) and clean `XDIVIO` shutdown |
 | `test_bigwrite.asm` | 64 KiB sequential file write crossing the 24-bit file-position carry (`FCBPOS+2`) |
 | `test_warm.asm` | Simulated XL OS `WARMSV` setup (page 0/2/3 clear, HATABS defaults, PUPBT/margins, `CIOINV` and `E:` IOCB0 reopen), `DOSINI` warm-reset path (`RESET`/`RINIT`/`CMTAD`/`RESINI`), rewriting `STARTUP.BAT` to load `TEST2.COM`, restored root CWD, `HATABS`/IOCB state, and post-reset file I/O |
+| `test_clock.asm` | `CLOCK.SYS` install/remove via startup batch: vector replacement/restoration, MEMLO change/restore, and timestamped file creation with the clock driver installed |
 
 Geometries covered:
 
@@ -118,7 +119,7 @@ Future work: utilities
 The current suite covers the resident DOS/FMS, command processor internals,
 programmer/FMS APIs, directory formats, batch and `PAUSE.COM`/`PRINT`
 paths (accumulated installed resident DOS code coverage is **100.0%**,
-1760/1760 instruction slots and 441/441 code labels; boot-only
+1761/1761 instruction slots and 442/442 code labels; boot-only
 relocation/startup code above SMEMLO is excluded).  Future versions should exercise more
 external utilities in `utils/` in two ways:
 

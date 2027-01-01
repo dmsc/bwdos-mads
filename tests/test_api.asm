@@ -247,27 +247,50 @@ smemlo_ok:
 	STA	V_EXP+1
 	JSR	conv_case
 
-* --- Step 3: SETTD/GETTD round-trip and file timestamps ---
+* --- Step 3: TIMER/DATER vectors and file timestamps ---
 	SETSTEP 3
-	; write custom DATER/TIMER into COMTAB+13..+18
-	LDY	#13
-	LDX	#0
-set_dater:
-	LDA	dater_custom,X
-	STA	(V_COMTAB),Y
-	INX
-	INY
-	CPX	#6
-	BNE	set_dater
+	; default $706/$708 vectors point to the shared RTS
+	LDA	$706
+	STA	saved_get
+	LDA	$707
+	STA	saved_get+1
+	LDA	saved_get
+	STA	V_TMP
+	LDA	saved_get+1
+	STA	V_TMP+1
+	LDY	#0
+	LDA	(V_TMP),Y
+	SETEXP	$60
+	JSR	t_check_a
 
-	; call SETTD via page 7 $708
 	LDA	$708
-	STA	call_dyn+1
+	STA	saved_set
 	LDA	$709
+	STA	saved_set+1
+	LDA	saved_set
+	STA	V_TMP
+	LDA	saved_set+1
+	STA	V_TMP+1
+	LDY	#0
+	LDA	(V_TMP),Y
+	SETEXP	$60
+	JSR	t_check_a
+
+	; DATER/TIMER are authoritative: default SETTD/GETTD are no-ops
+	LDA	#<dater_custom
+	STA	T_PTR1
+	LDA	#>dater_custom
+	STA	T_PTR1+1
+	LDA	#13
+	JSR	set_comtab_time
+
+	LDA	saved_set
+	STA	call_dyn+1
+	LDA	saved_set+1
 	STA	call_dyn+2
 	JSR	call_dyn
 
-	; corrupt live DATER/TIMER
+	; corrupt DATER/TIMER, then GETTD must not restore hidden defaults
 	LDY	#13
 	LDA	#$AA
 	STA	(V_COMTAB),Y
@@ -275,31 +298,29 @@ set_dater:
 	LDA	#$BB
 	STA	(V_COMTAB),Y
 
-	; call GETTD via page 7 $706 and verify restored values
-	LDA	$706
+	LDA	saved_get
 	STA	call_dyn+1
-	LDA	$707
+	LDA	saved_get+1
 	STA	call_dyn+2
 	JSR	call_dyn
 
-	LDA	V_COMTAB
-	CLC
-	ADC	#13
-	STA	T_PTR2
-	LDA	V_COMTAB+1
-	ADC	#0
-	STA	T_PTR2+1
+	LDY	#13
+	LDA	(V_COMTAB),Y
+	SETEXP	$AA
+	JSR	t_check_a
+	INY
+	LDA	(V_COMTAB),Y
+	SETEXP	$BB
+	JSR	t_check_a
+
+	; restore custom DATER/TIMER and create APIT1.DAT with TDOVER=0
 	LDA	#<dater_custom
 	STA	T_PTR1
 	LDA	#>dater_custom
 	STA	T_PTR1+1
-	LDA	#6
-	STA	T_LEN
-	LDA	#0
-	STA	T_LEN+1
-	JSR	t_check_mem
+	LDA	#13
+	JSR	set_comtab_time
 
-	; create APIT1.DAT with TDOVER=0 -> DATER/TIMER
 	LDY	#25
 	LDA	#0
 	STA	(V_COMTAB),Y
@@ -313,37 +334,6 @@ set_dater:
 	STA	T_BUF+1
 	JSR	create_tfile
 
-	; set ODATER/OTIMER at +19..+24 and TDOVER=$FF
-	LDY	#19
-	LDX	#0
-set_odater:
-	LDA	odater_custom,X
-	STA	(V_COMTAB),Y
-	INX
-	INY
-	CPX	#6
-	BNE	set_odater
-	LDY	#25
-	LDA	#$FF
-	STA	(V_COMTAB),Y
-
-	; create APIT2.DAT with TDOVER=$FF -> ODATER/OTIMER
-	LDA	#<api_t2
-	STA	T_NAME
-	LDA	#>api_t2
-	STA	T_NAME+1
-	LDA	#<t2_data
-	STA	T_BUF
-	LDA	#>t2_data
-	STA	T_BUF+1
-	JSR	create_tfile
-
-	; clear TDOVER
-	LDY	#25
-	LDA	#0
-	STA	(V_COMTAB),Y
-
-	; verify timestamps by scanning raw root directory
 	LDA	#<name_t1
 	STA	T_PTR1
 	LDA	#>name_t1
@@ -354,6 +344,102 @@ set_odater:
 	STA	T_PTR2+1
 	JSR	find_raw_entry
 
+	; write close refreshes DATER/TIMER timestamp
+	LDA	#<close_time
+	STA	T_PTR1
+	LDA	#>close_time
+	STA	T_PTR1+1
+	LDA	#13
+	JSR	set_comtab_time
+
+	LDA	#<api_t1
+	STA	T_NAME
+	LDA	#>api_t1
+	STA	T_NAME+1
+	LDA	#12
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDA	#<t1_data
+	STA	T_BUF
+	LDA	#>t1_data
+	STA	T_BUF+1
+	LDA	#2
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_write
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+	LDA	#<name_t1
+	STA	T_PTR1
+	LDA	#>name_t1
+	STA	T_PTR1+1
+	LDA	#<close_time
+	STA	T_PTR2
+	LDA	#>close_time
+	STA	T_PTR2+1
+	JSR	find_raw_entry
+
+	; read-only close must leave the timestamp untouched
+	LDA	#<ro_time
+	STA	T_PTR1
+	LDA	#>ro_time
+	STA	T_PTR1+1
+	LDA	#13
+	JSR	set_comtab_time
+
+	LDA	#<api_t1
+	STA	T_NAME
+	LDA	#>api_t1
+	STA	T_NAME+1
+	LDA	#4
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+	LDA	#<name_t1
+	STA	T_PTR1
+	LDA	#>name_t1
+	STA	T_PTR1+1
+	LDA	#<close_time
+	STA	T_PTR2
+	LDA	#>close_time
+	STA	T_PTR2+1
+	JSR	find_raw_entry
+
+	; create APIT2.DAT with TDOVER=$FF and verify ODATER/OTIMER
+	LDA	#<odater_custom
+	STA	T_PTR1
+	LDA	#>odater_custom
+	STA	T_PTR1+1
+	LDA	#19
+	JSR	set_comtab_time
+	LDY	#25
+	LDA	#$FF
+	STA	(V_COMTAB),Y
+
+	LDA	#<api_t2
+	STA	T_NAME
+	LDA	#>api_t2
+	STA	T_NAME+1
+	LDA	#<t2_data
+	STA	T_BUF
+	LDA	#>t2_data
+	STA	T_BUF+1
+	JSR	create_tfile
+
+	LDY	#25
+	LDA	#0
+	STA	(V_COMTAB),Y
+
 	LDA	#<name_t2
 	STA	T_PTR1
 	LDA	#>name_t2
@@ -363,6 +449,188 @@ set_odater:
 	LDA	#>time_t2
 	STA	T_PTR2+1
 	JSR	find_raw_entry
+
+	; write close also refreshes ODATER/OTIMER when TDOVER is set
+	LDA	#<odater_close
+	STA	T_PTR1
+	LDA	#>odater_close
+	STA	T_PTR1+1
+	LDA	#19
+	JSR	set_comtab_time
+	LDY	#25
+	LDA	#$FF
+	STA	(V_COMTAB),Y
+
+	LDA	#<api_t2
+	STA	T_NAME
+	LDA	#>api_t2
+	STA	T_NAME+1
+	LDA	#12
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDA	#<t2_data
+	STA	T_BUF
+	LDA	#>t2_data
+	STA	T_BUF+1
+	LDA	#2
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_write
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+	LDY	#25
+	LDA	#0
+	STA	(V_COMTAB),Y
+
+	LDA	#<name_t2
+	STA	T_PTR1
+	LDA	#>name_t2
+	STA	T_PTR1+1
+	LDA	#<time_t2_close
+	STA	T_PTR2
+	LDA	#>time_t2_close
+	STA	T_PTR2+1
+	JSR	find_raw_entry
+
+	; fake GETTD hook proves SDATER calls the vector on create/close
+	LDA	#0
+	STA	hook_count
+	LDA	#<hook_create
+	STA	T_PTR1
+	LDA	#>hook_create
+	STA	T_PTR1+1
+	JSR	load_hook_time
+
+	LDA	#<fake_gettd
+	STA	$706
+	LDA	#>fake_gettd
+	STA	$707
+
+	LDY	#25
+	LDA	#0
+	STA	(V_COMTAB),Y
+	LDA	#<api_t3
+	STA	T_NAME
+	LDA	#>api_t3
+	STA	T_NAME+1
+	LDA	#<t3_data
+	STA	T_BUF
+	LDA	#>t3_data
+	STA	T_BUF+1
+	JSR	create_tfile
+
+	LDA	hook_count
+	SETEXP	2
+	JSR	t_check_a
+	LDA	#<name_t3
+	STA	T_PTR1
+	LDA	#>name_t3
+	STA	T_PTR1+1
+	LDA	#<time_hook_create
+	STA	T_PTR2
+	LDA	#>time_hook_create
+	STA	T_PTR2+1
+	JSR	find_raw_entry
+
+	LDA	#<hook_update
+	STA	T_PTR1
+	LDA	#>hook_update
+	STA	T_PTR1+1
+	JSR	load_hook_time
+
+	LDA	#<api_t3
+	STA	T_NAME
+	LDA	#>api_t3
+	STA	T_NAME+1
+	LDA	#12
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDA	#<t3_data
+	STA	T_BUF
+	LDA	#>t3_data
+	STA	T_BUF+1
+	LDA	#2
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_write
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+	LDA	hook_count
+	SETEXP	3
+	JSR	t_check_a
+	LDA	#<name_t3
+	STA	T_PTR1
+	LDA	#>name_t3
+	STA	T_PTR1+1
+	LDA	#<time_hook_update
+	STA	T_PTR2
+	LDA	#>time_hook_update
+	STA	T_PTR2+1
+	JSR	find_raw_entry
+
+	; read-only close must not call GETTD or change the timestamp
+	LDA	#<hook_readonly
+	STA	T_PTR1
+	LDA	#>hook_readonly
+	STA	T_PTR1+1
+	JSR	load_hook_time
+
+	LDA	#<api_t3
+	STA	T_NAME
+	LDA	#>api_t3
+	STA	T_NAME+1
+	LDA	#4
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+	LDA	hook_count
+	SETEXP	3
+	JSR	t_check_a
+	LDA	#<name_t3
+	STA	T_PTR1
+	LDA	#>name_t3
+	STA	T_PTR1+1
+	LDA	#<time_hook_update
+	STA	T_PTR2
+	LDA	#>time_hook_update
+	STA	T_PTR2+1
+	JSR	find_raw_entry
+
+	; restore original vectors
+	LDA	saved_get
+	STA	$706
+	LDA	saved_get+1
+	STA	$707
+	LDA	saved_set
+	STA	$708
+	LDA	saved_set+1
+	STA	$709
+
+	; remove temporary hook test file
+	LDA	#<api_t3
+	STA	T_NAME
+	LDA	#>api_t3
+	STA	T_NAME+1
+	LDA	#33
+	LDX	#$20
+	JSR	t_xio_name
+	JSR	t_check_ok
 
 * --- Step 4: CRNAME direct calls and BUFOFF/COMFNAM ---
 	SETSTEP 4
@@ -907,6 +1175,49 @@ conv_case:
 	STA	T_LEN+1
 	JMP	t_check_mem
 
+; copy 6-byte time at T_PTR1 to COMTAB+A (A=13 or 19)
+set_comtab_time:
+	CLC
+	ADC	V_COMTAB
+	STA	V_TMP
+	LDA	V_COMTAB+1
+	ADC	#0
+	STA	V_TMP+1
+	LDY	#5
+sct_loop:
+	LDA	(T_PTR1),Y
+	STA	(V_TMP),Y
+	DEY
+	BPL	sct_loop
+	RTS
+
+; copy 6-byte time at T_PTR1 to hook_time
+load_hook_time:
+	LDY	#5
+lht_loop:
+	LDA	(T_PTR1),Y
+	STA	hook_time,Y
+	DEY
+	BPL	lht_loop
+	RTS
+
+; fake GETTD: update DATER/TIMER from hook_time and count calls
+fake_gettd:
+	LDA	hook_count
+	CLC
+	ADC	#1
+	STA	hook_count
+	LDY	#13
+	LDX	#0
+fg_loop:
+	LDA	hook_time,X
+	STA	(V_COMTAB),Y
+	INX
+	INY
+	CPX	#6
+	BNE	fg_loop
+	RTS
+
 ; create 2-byte file: T_NAME, T_BUF point to name/data
 create_tfile:
 	LDA	#8
@@ -1186,13 +1497,25 @@ conv123456 DTA	C'  123456'
 convmax	DTA	C'16777215'
 api_t1	DTA	C'D1:APIT1.DAT',$9B
 api_t2	DTA	C'D1:APIT2.DAT',$9B
+api_t3	DTA	C'D1:APIT3.DAT',$9B
 t1_data	DTA	C'T1'
 t2_data	DTA	C'T2'
+t3_data	DTA	C'T3'
 seqdata	DTA	C'WXYZ'
 name_t1	DTA	C'APIT1   DAT'
 name_t2	DTA	C'APIT2   DAT'
+name_t3	DTA	C'APIT3   DAT'
 time_t1	DTA	15,6,99,12,34,56
 time_t2	DTA	1,2,3,4,5,6
+time_t2_close	DTA	2,3,4,5,6,7
+time_hook_create	DTA	20,10,102,15,20,25
+time_hook_update	DTA	21,11,103,16,21,26
+close_time	DTA	16,7,100,13,35,57
+ro_time	DTA	17,8,101,14,36,58
+odater_close	DTA	2,3,4,5,6,7
+hook_create	DTA	20,10,102,15,20,25
+hook_update	DTA	21,11,103,16,21,26
+hook_readonly	DTA	22,12,104,17,22,27
 crname1	DTA	C'FILE.TXT ARG',$9B
 exp_crname1 DTA C'D1:FILE.TXT',$9B
 crname2	DTA	C'D2:DIR>NAME.EXT REST',$9B
@@ -1215,5 +1538,10 @@ buf	.ds	128
 dskbuf	.ds	32
 scan_name .ds	11
 scan_time .ds	6
+saved_get .ds	2
+saved_set .ds	2
+hook_time .ds	6
+hook_time_end
+hook_count .ds	1
 
 	RUN	start
