@@ -80,7 +80,10 @@ Test programs
 | `test_meta.asm` | Rename, protect/unprotect, protected read/write/delete error behavior |
 | `test_dirfull.asm` | Maximum directory full (`DIRFLL`), erased-slot reuse |
 | `test_swap.asm` | Disk-change checks on OPEN via RespeQt RCl `$46/$94` (all files closed): different/same-volume IDs, geometry changes, empty slots, write-back isolation |
-| `test_cli.asm` | Command processor/batch/utility coverage: comments, leading spaces, MD/CD/TYPE/MAN/DIR/DIRS, `D:` prefix, nested `-SUB` batch, `PAUSE.COM`, batch EOF and error path (`BADCMD`) |
+| `test_cli.asm` | Command processor/batch/utility coverage: comments, leading spaces, MD/CD/TYPE/MAN/DIR/DIRS, `D:` prefix, nested `-SUB` batch, `PAUSE.COM`, batch EOF and error path (`BADCMD`), CP `PRINT` HardCopy start/stop (`print`), and invalid `BASIC` parameter error recovery (`clierrbas`) |
+| `test_api.asm` | Page 7 header/vectors, COMTAB fields, CONVDC, GETTD/SETTD and TDOVER/ODATER/OTIMER timestamps, CRNAME, XIO 40 LOAD/RUN with INIT/RUN vectors, direct DIVIO/XDIVIO HardCopy, XIO 47 CHKDSK fields/free-space accounting, POINT errors, invalid XIO/open modes, wildcard exclusion, filename `/A` append, and FEXIST |
+| `test_dirlist.asm` | Mode 6 directory listings (short `DIRS` and long `DIR` formats), single-listing limit, direct directory access via `aux+16` path and `aux+32` filename, `POINT 0` pseudo-entry metadata, directory creation by direct open, and relative `<` parent path with CWD |
+| `test_cprun.asm` | CP `LOAD` command, `RUN address` hex parsing, and `RUN` without parameter via `RUNLOC` |
 
 Geometries covered:
 
@@ -104,8 +107,11 @@ runs using atarisim's `-P`/`-p` options:
 Future work: utilities
 ----------------------
 
-The first version covers the resident DOS/FMS plus initial command
-processor/batch/`PAUSE.COM` coverage.  Future versions should exercise more
+The current suite covers the resident DOS/FMS, command processor internals,
+programmer/FMS APIs, directory formats, batch and `PAUSE.COM`/`PRINT`
+paths (accumulated DOS code coverage is about 96.7%; the remaining code is
+boot/reset entry, cartridge/`CAR`, undocumented XIO/STAT, and a few internal
+error guards).  Future versions should exercise more
 external utilities in `utils/` in two ways:
 
 1. Booted under BW-DOS on a test ATR and invoked through the command
