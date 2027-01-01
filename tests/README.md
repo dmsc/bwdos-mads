@@ -14,8 +14,9 @@ Requirements
 
 - `mads` (the tests assemble with both MADS 2.1.5 and 2.1.8)
 - `mkatr` (used to create boot-code templates for the image builder)
-- an `atarisim` with repeatable `-I`, empty `-I-` slots and `-W` write-back.
-  Locally this is usually `../mini65-work/build/atarisim`.
+- an `atarisim` with repeatable `-I` / explicit `D<n>=` slots, `-W` write-back,
+  D1..D15 slots and RespeQt RCl `$46/$94` disk swapping. Locally this is
+  usually `../mini65-work/build/atarisim`.
   `tests/patches/mini65-multidisk.patch` contains the mini65-sim source patch
   against commit `ff22ff4c850905173c89466a6ca0f844e80fcc90`; the CI workflow
   clones and builds that patched emulator until the mini65 changes are merged
@@ -78,6 +79,7 @@ Test programs
 | `test_highsectors.asm` | Fixture files/maps near the end of the disk, high-sector bitmap access, in-place update and delete |
 | `test_meta.asm` | Rename, protect/unprotect, protected read/write/delete error behavior |
 | `test_dirfull.asm` | Maximum directory full (`DIRFLL`), erased-slot reuse |
+| `test_swap.asm` | Mid-test disk swapping via RespeQt RCl `$46/$94`: different/same-volume IDs, geometry changes, empty slots, write-back isolation |
 
 Geometries covered:
 

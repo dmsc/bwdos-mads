@@ -50,6 +50,9 @@ class TestDef:
     multi_geoms: list[str] | None = None
     multi_fixtures: callable | None = None
     multi_expected: callable | None = None
+    slot_geoms: list[tuple[int, str | None]] | None = None
+    slot_fixtures: callable | None = None
+    slot_expected: callable | None = None
 
 
 def run(cmd: list[str], *, timeout: float | None = 60) -> subprocess.CompletedProcess:
@@ -176,6 +179,18 @@ class Suite:
 
     def run_atarisim(self, atr_path: Path, work_dir: Path, profile: bool) -> subprocess.CompletedProcess:
         return self.run_atarisim_paths([atr_path], profile)
+
+    def run_atarisim_slots(self, slot_paths: list[tuple[int, Path | None]],
+                           profile: bool) -> subprocess.CompletedProcess:
+        cmd = [self.atarisim, "-o", "noeditor", "-W"]
+        for unit, path in slot_paths:
+            val = str(path) if path is not None else ""
+            cmd += ["-I", f"D{unit}={val}"]
+        if self.dos_lab.exists():
+            cmd[1:1] = ["-l", str(self.dos_lab)]
+        if profile:
+            cmd += ["-P", str(self.profile_bin), "-p", str(self.profile_txt)]
+        return run(cmd, timeout=self.args.timeout)
 
     def check_guest(self, p: subprocess.CompletedProcess) -> tuple[bool, str]:
         out = p.stdout.decode("latin1", errors="replace")
@@ -343,7 +358,117 @@ class Suite:
                     print(f"FAIL {test.name}/multi/stop{stop}: {msg2}", file=sys.stderr)
                     self.fail = True
 
+
+    def make_slot_bases(self, test: TestDef, test_com: bytes):
+        bases = []
+        for unit, geom in test.slot_geoms:
+            if geom is None:
+                bases.append((unit, None))
+                continue
+            nsec, ssz = GEOMETRIES[geom]
+            b = atrfs.SpartafsBuilder(ssz, nsec, self.templates,
+                                      volume=f"DSK{unit}".encode("ascii"))
+            if unit == 1:
+                dos = b.root.add_dir("DOS")
+                boot = dos.add_file("XBW14D.DOS", self.dos_data)
+                b.boot_node = boot
+                b.root.add_file("STARTUP.BAT", b"TEST\x9b")
+                b.root.add_file("TEST.COM", test_com)
+            if test.slot_fixtures is not None:
+                test.slot_fixtures(b, unit, geom)
+            bases.append((unit, b.build()))
+        return bases
+
+    def run_slot_one(self, test: TestDef, test_com: bytes, stop_after: int,
+                     expected_dict: dict[int, tuple[dict[str, bytes], set[str]]] | None
+                     ) -> tuple[bool, str]:
+        run_dir = self.build / "runs" / test.name / f"slots-stop{stop_after}"
+        ensure_dirs(run_dir)
+        bases = self.make_slot_bases(test, test_com)
+        slot_paths: list[tuple[int, Path | None]] = []
+        present_units: list[int] = []
+        for unit, img in bases:
+            if img is None:
+                slot_paths.append((unit, None))
+                continue
+            data = img.to_bytes()
+            (run_dir / f"d{unit}.base.atr").write_bytes(data)
+            wp = run_dir / f"d{unit}.atr"
+            wp.write_bytes(data)
+            slot_paths.append((unit, wp))
+            present_units.append(unit)
+        prof = self.profile_enabled and stop_after == 0
+        try:
+            p = self.run_atarisim_slots(slot_paths, prof)
+        except subprocess.TimeoutExpired:
+            return False, "atarisim timeout"
+        ok, msg = self.check_guest(p)
+        if not ok:
+            (run_dir / "stdout.txt").write_bytes(p.stdout)
+            (run_dir / "stderr.txt").write_bytes(p.stderr)
+            return False, msg
+        try:
+            for unit, wp in slot_paths:
+                if wp is None:
+                    continue
+                files, dirs, _ = atrfs.verify_image(wp)
+                if expected_dict is not None:
+                    self.compare_expected(files, dirs, expected_dict[unit])
+        except Exception as e:
+            (run_dir / "stdout.txt").write_bytes(p.stdout)
+            (run_dir / "stderr.txt").write_bytes(p.stderr)
+            return False, f"disk D{unit}: filesystem verification failed: {e}"
+        if run_dir.exists():
+            shutil.rmtree(run_dir)
+        return True, ""
+
+    def run_slot_test(self, test: TestDef):
+        asm_path = TESTS / test.asm
+        steps = source_checkpoint_steps(asm_path)
+        geom = next(g for u, g in test.slot_geoms if u == 1)
+        nsec, ssz = GEOMETRIES[geom]
+        comp_dir = self.build / "compiled" / test.name / f"slots-{geom}"
+        com_path = comp_dir / "TEST.COM"
+        defines = {"SECTOR_SIZE": ssz, "DISK_SECTORS": nsec, "STOP_AFTER": 0}
+        try:
+            compile_test(self.mads, asm_path, com_path, defines, TESTS)
+        except Exception as e:
+            print(f"FAIL {test.name}: {e}", file=sys.stderr)
+            self.fail = True
+            return
+        test_com = com_path.read_bytes()
+        expected = (test.slot_expected(test_com, self.dos_data, test.slot_geoms)
+                    if test.slot_expected else None)
+        ok, msg = self.run_slot_one(test, test_com, 0, expected)
+        if ok:
+            print(f"PASS {test.name}/slots")
+        else:
+            print(f"FAIL {test.name}/slots: {msg}", file=sys.stderr)
+            self.fail = True
+        if test.checkpoint_geoms and steps:
+            for stop in steps:
+                if stop == 0:
+                    continue
+                cdir = self.build / "compiled" / test.name / "slots" / f"stop{stop}"
+                cpath = cdir / "TEST.COM"
+                defs = dict(defines)
+                defs["STOP_AFTER"] = stop
+                try:
+                    compile_test(self.mads, asm_path, cpath, defs, TESTS)
+                except Exception as e:
+                    print(f"FAIL {test.name}/slots/stop{stop}: {e}", file=sys.stderr)
+                    self.fail = True
+                    continue
+                ok2, msg2 = self.run_slot_one(test, cpath.read_bytes(), stop, None)
+                if ok2:
+                    print(f"PASS {test.name}/slots/stop{stop}")
+                else:
+                    print(f"FAIL {test.name}/slots/stop{stop}: {msg2}", file=sys.stderr)
+                    self.fail = True
+
     def run_test(self, test: TestDef):
+        if test.slot_geoms:
+            return self.run_slot_test(test)
         if test.multi_geoms:
             return self.run_multi_test(test)
         asm_path = TESTS / test.asm
@@ -714,6 +839,59 @@ TESTS_DEFS_EXTRA8 = [
     ),
 ]
 TESTS_DEFS += TESTS_DEFS_EXTRA8
+
+
+
+
+def swap_fixtures(b, unit, geom):
+    if unit == 1:
+        b.volume = b"SAMVOL  "
+        b.seq = 1
+        b.random_id = 0x11
+        b.root.add_file("ORIG.DAT", b"ORIGINAL")
+    elif unit == 8:
+        b.volume = b"ALT8    "
+        b.seq = 8
+        b.random_id = 0x22
+        b.root.add_file("NEW8.DAT", b"ALT8")
+    elif unit == 4:
+        b.volume = b"SAMVOL  "
+        b.seq = 2
+        b.random_id = 0x33
+        b.root.add_file("SAMEVOL.DAT", b"FROM11")
+    elif unit == 10:
+        b.volume = b"GEOM256 "
+        b.seq = 12
+        b.random_id = 0x44
+        b.root.add_file("GEO.DAT", b"GEOM256DATA")
+
+
+def swap_expected(test_com, dos_data, slot_geoms):
+    return {
+        1: ({
+            "DOS/XBW14D.DOS": dos_data,
+            "STARTUP.BAT": b"TEST\x9b",
+            "TEST.COM": test_com,
+            "ORIG.DAT": b"ORIGINAL",
+        }, {"DOS"}),
+        8: ({"NEW8.DAT": b"ALT8", "W8.DAT": b"WRITTEN10"}, set()),
+        4: ({"SAMEVOL.DAT": b"FROM11", "W4.DAT": b"WRITTEN11"}, set()),
+        10: ({"GEO.DAT": b"GEOM256DATA", "GWRITE.DAT": b"GEOMETRY256"}, set()),
+    }
+
+
+TESTS_DEFS_EXTRA9 = [
+    TestDef(
+        name="swap",
+        asm="test_swap.asm",
+        geoms=[],
+        checkpoint_geoms=["slots"],
+        slot_geoms=[(1, "sd"), (4, "sd"), (8, "sd"), (10, "dd"), (13, None)],
+        slot_fixtures=swap_fixtures,
+        slot_expected=swap_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA9
 
 
 def main() -> int:

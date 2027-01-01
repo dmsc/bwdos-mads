@@ -16,19 +16,33 @@ index 7109e15..4a23012 100644
  $(ODIR)/mathpack.o: src/mathpack.c src/mathpack.h src/sim65.h src/mathpack_bin.h
  $(ODIR)/sim65.o: src/sim65.c src/sim65.h
 diff --git a/README.md b/README.md
-index 3487365..343d82b 100644
+index 3487365..8835130 100644
 --- a/README.md
 +++ b/README.md
-@@ -64,6 +64,13 @@ Addresses are shown as `PP:LLLL`, where `PP` is the top two hex digits
+@@ -16,7 +16,8 @@ Currently, the emulated calls are:
+ - CIO `K:` device, implements character input from the console.
+ - RTCLOK is emulated using real time.
+ - A standard memory map with usable RAM up to 0xBFFF is provided.
+-- SIO disk device, including booting from an ATR disk image.
++- SIO disk device with drives D1..D15, including booting from an ATR
++  disk image and RespeQt RCl `$46/$94` disk-slot swapping.
+ - Atari cartridge images in CART format (types 1, 2, 12, 13 and 15),
+   including cartridge INIT/boot vectors and `$D500-$D5FF` bank switching.
+ 
+@@ -64,6 +65,17 @@ Addresses are shown as `PP:LLLL`, where `PP` is the top two hex digits
  of the 5-digit physical address and `LLLL` is the logical address (the
  low 3 hex digits are shared).
  
-+Disk images can be attached to SIO units D1..D8 with repeated `-I` options;
-+each `-I` advances to the next unit and `-I-` reserves an empty unit.  With
-+no `-I` option, an in-memory 720-sector disk is available on D1.  When `-I`
-+options are used and no executable is given, D1 is booted if present.
-+`-W` writes modified disk images back to their original ATR files on exit.
-+Paths specified more than once with `-I` are rejected.
++Disk images can be attached to SIO units D1..D15 with repeated `-I` options.
++`-I file` uses the next unassigned unit starting from D1, and `-I-` reserves
++the next unassigned unit as an empty slot.  `-I D<n>=<file>` attaches an
++image to an explicit unit (for example `-I D10=alt.atr`), and `-I D<n>=` (or
++`-I D<n>=-`) reserves an explicit empty slot.  Duplicate units, duplicate
++host paths and units outside D1..D15 are rejected.  With no `-I` option, an
++in-memory 720-sector disk is available on D1.  When `-I` options are used and
++no executable is given, D1 is booted if present.  `-W` writes modified disk
++images back to their original ATR files on exit, even after they have been
++swapped between slots.
 +
  Advanced options include `-o font` (Atari font at `$E000-$E3FF`) and
  `-o cioload` (install a 6502 XEX loader at `$0400` that reads through
@@ -46,7 +60,7 @@ index 5b0c634..135caee 100644
  
  // Emulated Atari OS variables used by the system, CIO and editor.
 diff --git a/src/atsio.c b/src/atsio.c
-index f2ae2a0..03bc7a5 100644
+index f2ae2a0..68f59c9 100644
 --- a/src/atsio.c
 +++ b/src/atsio.c
 @@ -25,6 +25,7 @@
@@ -57,14 +71,25 @@ index f2ae2a0..03bc7a5 100644
  
  // SIO defs
  #define SIOV   (0xE459) // Vector to SIO
-@@ -63,18 +64,83 @@ enum
+@@ -41,6 +42,10 @@
+ #define DAUX1  (0x030A) // 1-byte first command auxiliary
+ #define DAUX2  (0x030B) // 1-byte second command auxiliary
+ 
++// RespeQt RCl (remote control) device
++#define RCLDEV  (0x46)
++#define RCLSWAP (0x94)
++
+ #define CHK_READ \
+     if (!stat & 0x40) return -1
+ #define CHK_WRITE \
+@@ -63,18 +68,83 @@ enum
      SIO_EDONE = 0x90
  };
  
 -// The contents of the disk image
 -static uint8_t default_image_data[720 * 128];
 -static struct
-+// Disk slots, numbered D1..D8
++// Disk slots, numbered D1..D15
 +struct disk_slot
  {
      uint8_t *data;
@@ -98,7 +123,7 @@ index f2ae2a0..03bc7a5 100644
 +}
 +
 +static char *dup_string(const char *str)
-+{
+ {
 +    size_t len = strlen(str) + 1;
 +    char *copy = malloc(len);
 +    if (copy)
@@ -128,7 +153,7 @@ index f2ae2a0..03bc7a5 100644
 +
 +// Load disk image from file into a disk unit
 +int atari_sio_add_disk(sim65 s, int unit, const char *file_name)
- {
++{
 +    if (!valid_unit(unit))
 +    {
 +        sim65_eprintf(s, "invalid SIO disk unit %d", unit);
@@ -147,7 +172,7 @@ index f2ae2a0..03bc7a5 100644
      FILE *f = fopen(file_name, "rb");
      if (!f)
      {
-@@ -82,77 +148,316 @@ int atari_sio_load_image(sim65 s, const char *file_name)
+@@ -82,77 +152,327 @@ int atari_sio_load_image(sim65 s, const char *file_name)
                        file_name, strerror(errno));
          return 1;
      }
@@ -345,6 +370,17 @@ index f2ae2a0..03bc7a5 100644
 +        clear_slot(&disks[unit - 1]);
 +}
 +
++int atari_sio_swap_disks(sim65 s, int unit_a, int unit_b)
++{
++    if (!valid_unit(unit_a) || !valid_unit(unit_b) || unit_a == unit_b)
++        return 1;
++    struct disk_slot tmp = disks[unit_a - 1];
++    disks[unit_a - 1]    = disks[unit_b - 1];
++    disks[unit_b - 1]    = tmp;
++    sim65_dprintf(s, "SIO swap D%d <-> D%d", unit_a, unit_b);
++    return 0;
++}
++
 +int atari_sio_has_disk(sim65 s, int unit)
 +{
 +    (void)s;
@@ -462,7 +498,7 @@ index f2ae2a0..03bc7a5 100644
 +        sim65_eprintf(s, "can´t write disk image '%s': %s", file_name,
 +                      strerror(saved ? saved : EIO));
 +        return 1;
-     }
++    }
 +    if (fclose(f) != 0)
 +    {
 +        sim65_eprintf(s, "can´t write disk image '%s': %s", file_name,
@@ -499,7 +535,7 @@ index f2ae2a0..03bc7a5 100644
 +            failed = 1;
 +        else
 +            d->dirty = 0;
-+    }
+     }
 +    return failed;
  }
  
@@ -513,7 +549,7 @@ index f2ae2a0..03bc7a5 100644
  
      int rw = stat & 0xC0;
      switch (cmd)
-@@ -161,33 +466,34 @@ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len
+@@ -161,33 +481,34 @@ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len
          case 0x57: // Write with verify
              if (0x80 != rw)
                  return SIO_ENAK;
@@ -554,7 +590,7 @@ index f2ae2a0..03bc7a5 100644
              return SIO_OK;
  
          case 0x53: // Status request
-@@ -197,10 +503,10 @@ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len
+@@ -197,10 +518,10 @@ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len
                  return SIO_ENAK;
              sim65_dprintf(s, "SIO D%d status", unit);
              uint8_t status[4] = {
@@ -569,7 +605,45 @@ index f2ae2a0..03bc7a5 100644
              };
              sim65_add_data_ram(s, addr, status, 4);
              return SIO_OK;
-@@ -298,6 +604,15 @@ static int sim_DINITV(sim65 s, struct sim65_reg *regs, unsigned addr, int data)
+@@ -221,6 +542,28 @@ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len
+     return SIO_ENAK;
+ }
+ 
++static int rcl_slot_number(int aux)
++{
++    if (aux >= 1 && aux <= 9)
++        return aux;
++    if (aux >= 26 && aux <= 31)
++        return aux - 16;
++    return 0;
++}
++
++static unsigned sio_rcl(sim65 s, int cmd, int stat, int len, int aux1, int aux2)
++{
++    if (cmd != RCLSWAP || stat != 0 || len != 0)
++        return SIO_ENAK;
++    int unit_a = rcl_slot_number(aux1);
++    int unit_b = rcl_slot_number(aux2);
++    if (!unit_a || !unit_b || unit_a == unit_b)
++        return SIO_ENAK;
++    if (atari_sio_swap_disks(s, unit_a, unit_b))
++        return SIO_ENAK;
++    return SIO_OK;
++}
++
+ static int sim_SIOV(sim65 s, struct sim65_reg *regs, unsigned addr, int data)
+ {
+     // Read DCB
+@@ -241,6 +584,8 @@ static int sim_SIOV(sim65 s, struct sim65_reg *regs, unsigned addr, int data)
+     int e;
+     if (ddevic == 0x31)
+         e = sio_disk(s, dunit, dcomnd, dstats, dbuf, dbyt, daux1 + (daux2 << 8));
++    else if (ddevic == RCLDEV)
++        e = sio_rcl(s, dcomnd, dstats, dbyt, daux1, daux2);
+     else
+         e = SIO_ETIME;
+ 
+@@ -298,6 +643,15 @@ static int sim_DINITV(sim65 s, struct sim65_reg *regs, unsigned addr, int data)
  
  void atari_sio_init(sim65 s)
  {
@@ -585,7 +659,7 @@ index f2ae2a0..03bc7a5 100644
      // SIOV
      add_rts_callback(s, SIOV, 1, sim_SIOV);
      // DSKINV - used by MyDOS
-@@ -335,6 +650,8 @@ static int sio_emu_read_sector(sim65 s, int sect, int addr)
+@@ -335,6 +689,8 @@ static int sio_emu_read_sector(sim65 s, int sect, int addr)
  
  enum sim65_error atari_sio_boot(sim65 s)
  {
@@ -595,18 +669,18 @@ index f2ae2a0..03bc7a5 100644
      // Set boot flag to 0
      poke(s, 0x09, 0);
 diff --git a/src/atsio.h b/src/atsio.h
-index 8114896..6089111 100644
+index 8114896..dd1907e 100644
 --- a/src/atsio.h
 +++ b/src/atsio.h
-@@ -18,10 +18,44 @@
+@@ -18,10 +18,48 @@
  #pragma once
  
  #include "sim65.h"
 +#include <stdint.h>
  
 -// Init SIO emulation
-+// Maximum number of emulated SIO disk units (D1..D8).
-+#define ATARI_SIO_MAX_UNITS 8
++// Maximum number of emulated SIO disk units (D1..D15).
++#define ATARI_SIO_MAX_UNITS 15
 +
 +// Init SIO emulation, installing the default in-memory disk in unit 1.
  void atari_sio_init(sim65 s);
@@ -617,7 +691,7 @@ index 8114896..6089111 100644
 +// Load a disk image into unit 1 (compatibility wrapper).
  int atari_sio_load_image(sim65 s, const char *file_name);
 +
-+// Add or replace the disk in 'unit' (1..8) from an ATR file.
++// Add or replace the disk in 'unit' (1..15) from an ATR file.
 +// Fails if the same file path is already loaded in another unit.
 +// Returns 0 on success, non-zero on error.
 +int atari_sio_add_disk(sim65 s, int unit, const char *file_name);
@@ -628,6 +702,10 @@ index 8114896..6089111 100644
 +                             unsigned sector_count);
 +// Remove the disk from 'unit' and release its storage.
 +void atari_sio_remove_disk(sim65 s, int unit);
++// Swap the complete disk state between two units (1..15).  Either or both
++// slots may be empty.  Returns 0 on success, non-zero for invalid or equal
++// units.
++int atari_sio_swap_disks(sim65 s, int unit_a, int unit_b);
 +// Write the disk in 'unit' to 'file_name' in ATR format.
 +// A successful write-back clears the modified flag.
 +// Returns 0 on success, non-zero on error.
@@ -647,7 +725,7 @@ index 8114896..6089111 100644
 +unsigned atari_sio_get_disk_sector_size(sim65 s, int unit);
 +unsigned atari_sio_get_disk_sector_count(sim65 s, int unit);
 diff --git a/src/main.c b/src/main.c
-index 8f6b63f..10b9dfe 100644
+index 8f6b63f..acc3715 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -16,6 +16,7 @@
@@ -658,20 +736,62 @@ index 8f6b63f..10b9dfe 100644
  #include "cart.h"
  #include "sim65.h"
  #include <getopt.h>
-@@ -48,8 +49,10 @@ static void print_help(void)
+@@ -48,8 +49,12 @@ static void print_help(void)
                      " -D: Don´t emulate DOS device.\n"
                      " -o <opt>:  Set advanced emulation options.\n"
                      " -R <path>: Set a root path for emulated DOS device.\n"
 -                    " -I <file>: Loads a disk image for SIO emulation.\n"
 -                    "            If no executable is given, boots from this image.\n"
 +                    " -I <file>: Add a disk image for SIO emulation to the next unit\n"
-+                    "            (D1..D8). Repeatable; use -I- to leave the unit empty.\n"
-+                    "            If no executable is given, boots from D1 when present.\n"
++                    "            (D1..D15). Repeatable; use -I- to leave the unit empty.\n"
++                    "            -I D<n>=<file> selects a unit explicitly; -I D<n>=\n"
++                    "            is an explicit empty slot. If no executable is given,\n"
++                    "            boots from D1 when present.\n"
 +                    " -W: Write modified disk images back to their original ATR files.\n"
                      " -C <file>: Loads a CART cartridge image (types 1, 2, 12, 13, 15).\n"
                      "            If no executable/image is given, boots from the cartridge.\n"
                      " -e <lvl> : Sets the error level to 'none', 'mem' or 'full'\n"
-@@ -247,10 +250,13 @@ int main(int argc, char **argv)
+@@ -92,6 +97,39 @@ static void exit_error(const char *text)
+     exit(1);
+ }
+ 
++// Parse an explicit "-I D<n>=<path>" disk assignment.  Returns 1 when the
++// argument uses explicit syntax, 0 when it is a plain path, and -1 when the
++// explicit unit is out of range.
++static int parse_explicit_disk(const char *arg, int *unit, const char **path)
++{
++    if ((arg[0] != 'D' && arg[0] != 'd') || arg[1] < '0' || arg[1] > '9')
++        return 0;
++    char *end = 0;
++    long u    = strtol(arg + 1, &end, 10);
++    if (*end != '=')
++        return 0;
++    if (u < 1 || u > ATARI_SIO_MAX_UNITS)
++        return -1;
++    *unit           = (int)u;
++    const char *val = end + 1;
++    *path           = (*val == '\0' || strcmp(val, "-") == 0) ? 0 : val;
++    return 1;
++}
++
++static int disk_path_used(const char *const disk_imgs[],
++                          const unsigned char disk_assigned[],
++                          const char *path)
++{
++    if (!path)
++        return 0;
++    for (int i = 0; i < ATARI_SIO_MAX_UNITS; i++)
++    {
++        if (disk_assigned[i] && disk_imgs[i] && strcmp(disk_imgs[i], path) == 0)
++            return 1;
++    }
++    return 0;
++}
++
+ struct bp_addr
+ {
+     unsigned addr;
+@@ -247,10 +285,14 @@ int main(int argc, char **argv)
      int opt;
      prog_name            = argv[0];
      unsigned rom         = 0;
@@ -680,15 +800,16 @@ index 8f6b63f..10b9dfe 100644
      const char *cart_file = 0, *rootpath = 0;
 -    emu_options opts = { .get_char = 0, .put_char = 0, .flags = 0 };
 -    sim65 s          = sim65_new();
-+    const char *disk_imgs[ATARI_SIO_MAX_UNITS] = { 0 };
-+    int n_disks                                = 0;
-+    int write_back                             = 0;
-+    emu_options opts                           = { .get_char = 0, .put_char = 0, .flags = 0 };
-+    sim65 s                                    = sim65_new();
++    const char *disk_imgs[ATARI_SIO_MAX_UNITS]       = { 0 };
++    unsigned char disk_assigned[ATARI_SIO_MAX_UNITS] = { 0 };
++    int n_disks                                      = 0;
++    int write_back                                   = 0;
++    emu_options opts                                 = { .get_char = 0, .put_char = 0, .flags = 0 };
++    sim65 s                                          = sim65_new();
  
      if (!s)
          exit_error("internal error");
-@@ -262,7 +268,7 @@ int main(int argc, char **argv)
+@@ -262,7 +304,7 @@ int main(int argc, char **argv)
          exit_error("out of memory");
      int nbp = 0;
  
@@ -697,33 +818,56 @@ index 8f6b63f..10b9dfe 100644
      {
          switch (opt)
          {
-@@ -276,8 +282,23 @@ int main(int argc, char **argv)
+@@ -276,8 +318,46 @@ int main(int argc, char **argv)
              case 'D': // no dos
                  opts.flags |= atari_opt_no_dos;
                  break;
 -            case 'I': // load image
 -                load_img = optarg;
-+            case 'I': // load image into the next disk unit
-+                if (n_disks >= ATARI_SIO_MAX_UNITS)
-+                    print_error("too many disk images (maximum 8)");
-+                if (strcmp(optarg, "-") == 0)
-+                    disk_imgs[n_disks++] = 0;
++            case 'I': // attach disk image or reserve slot
++            {
++                int unit         = 0;
++                const char *path = 0;
++                int explicit     = parse_explicit_disk(optarg, &unit, &path);
++                if (explicit < 0)
++                    print_error("invalid disk unit (expected D1..D15)");
++                if (explicit > 0)
++                {
++                    if (disk_assigned[unit - 1])
++                        print_error("duplicate disk unit assignment");
++                    if (disk_path_used(disk_imgs, disk_assigned, path))
++                        print_error("duplicate disk image path");
++                    unit--;
++                }
 +                else
 +                {
-+                    for (int i = 0; i < n_disks; i++)
++                    if (strcmp(optarg, "-") != 0)
++                        path = optarg;
++                    if (disk_path_used(disk_imgs, disk_assigned, path))
++                        print_error("duplicate disk image path");
++                    unit = -1;
++                    for (int i = 0; i < ATARI_SIO_MAX_UNITS; i++)
 +                    {
-+                        if (disk_imgs[i] && strcmp(disk_imgs[i], optarg) == 0)
-+                            print_error("duplicate disk image path");
++                        if (!disk_assigned[i])
++                        {
++                            unit = i;
++                            break;
++                        }
 +                    }
-+                    disk_imgs[n_disks++] = optarg;
++                    if (unit < 0)
++                        print_error("too many disk images (maximum 15)");
 +                }
++                disk_assigned[unit] = 1;
++                disk_imgs[unit]     = path;
++                n_disks++;
 +                break;
++            }
 +            case 'W': // write back modified disk images
 +                write_back = 1;
                  break;
              case 'C': // load cartridge
                  cart_file = optarg;
-@@ -341,7 +362,7 @@ int main(int argc, char **argv)
+@@ -341,7 +421,7 @@ int main(int argc, char **argv)
          print_error("only one filename allowed");
      else if (optind < argc)
          fname = argv[optind];
@@ -732,7 +876,7 @@ index 8f6b63f..10b9dfe 100644
          print_error("missing filename");
  
      // Load cartridge image before initializing the Atari memory map
-@@ -366,10 +387,19 @@ int main(int argc, char **argv)
+@@ -366,10 +446,19 @@ int main(int argc, char **argv)
              atari_dos_add_cmdline(s, argv[i]);
      }
  
@@ -745,9 +889,9 @@ index 8f6b63f..10b9dfe 100644
 +    {
 +        for (int unit = 1; unit <= ATARI_SIO_MAX_UNITS; unit++)
 +            atari_sio_remove_disk(s, unit);
-+        for (int i = 0; i < n_disks; i++)
++        for (int i = 0; i < ATARI_SIO_MAX_UNITS; i++)
 +        {
-+            if (!disk_imgs[i])
++            if (!disk_assigned[i] || !disk_imgs[i])
 +                continue;
 +            if (atari_sio_add_disk(s, i + 1, disk_imgs[i]))
 +                exit_error("can't load disk image");
@@ -756,7 +900,7 @@ index 8f6b63f..10b9dfe 100644
  
      // Set profile info
      if (profname || profdata)
-@@ -388,34 +418,48 @@ int main(int argc, char **argv)
+@@ -388,34 +477,48 @@ int main(int argc, char **argv)
          sim65_dprintf(s, "Error setting signal handler.");
  
      // Read and execute file
@@ -811,7 +955,7 @@ index 8f6b63f..10b9dfe 100644
      // start
      if (e == sim65_err_cycle_limit)
      {
-@@ -436,8 +480,11 @@ int main(int argc, char **argv)
+@@ -436,8 +539,11 @@ int main(int argc, char **argv)
          sim65_save_profile_data(s, profdata);
      if (profname)
          store_prof(profname, s);

@@ -195,6 +195,8 @@ class SpartafsBuilder:
         self.ssz = sec_size
         self.nsec = sec_count
         self.volume = pad_name(volume)[:8]
+        self.seq = 0
+        self.random_id = 0
         self.boot_templates = boot_templates
         bitmap_bytes = (sec_count >> 3) + 1
         self.nbmp = (bitmap_bytes + sec_size - 1) // sec_size
@@ -332,7 +334,9 @@ class SpartafsBuilder:
         boot[30] = 0x28
         boot[31] = 128 if self.ssz == 128 else 0
         boot[32] = 0x20
-        boot[33:40] = b"\x00" * 7
+        boot[33:38] = b"\x00" * 5
+        boot[38] = self.seq & 0xFF
+        boot[39] = self.random_id & 0xFF
         put16(boot, 40, self.boot_node.map_sectors[0] if self.boot_node else 0)
         return image
 
