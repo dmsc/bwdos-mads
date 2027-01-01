@@ -53,6 +53,8 @@ class TestDef:
     multi_expected: callable | None = None
     slot_geoms: list[tuple[int, str | None]] | None = None
     slot_fixtures: callable | None = None
+    slot_raw_fixtures: callable | None = None
+    raw_units: set[int] = field(default_factory=set)
     slot_expected: callable | None = None
     startup: bytes | None = None
     stdin_data: bytes | None = None
@@ -401,6 +403,12 @@ class Suite:
             if geom is None:
                 bases.append((unit, None))
                 continue
+            raw = None
+            if test.slot_raw_fixtures is not None:
+                raw = test.slot_raw_fixtures(unit, geom)
+            if raw is not None:
+                bases.append((unit, raw))
+                continue
             nsec, ssz = GEOMETRIES[geom]
             b = atrfs.SpartafsBuilder(ssz, nsec, self.templates,
                                       volume=f"DSK{unit}".encode("ascii"))
@@ -413,7 +421,7 @@ class Suite:
                 b.root.add_file("TEST.COM", test_com)
             if test.slot_fixtures is not None:
                 test.slot_fixtures(b, unit, geom)
-            bases.append((unit, b.build()))
+            bases.append((unit, b.build().to_bytes()))
         return bases
 
     def run_slot_one(self, test: TestDef, test_com: bytes, stop_after: int,
@@ -424,11 +432,10 @@ class Suite:
         bases = self.make_slot_bases(test, test_com)
         slot_paths: list[tuple[int, Path | None]] = []
         present_units: list[int] = []
-        for unit, img in bases:
-            if img is None:
+        for unit, data in bases:
+            if data is None:
                 slot_paths.append((unit, None))
                 continue
-            data = img.to_bytes()
             (run_dir / f"d{unit}.base.atr").write_bytes(data)
             wp = run_dir / f"d{unit}.atr"
             wp.write_bytes(data)
@@ -447,6 +454,11 @@ class Suite:
         try:
             for unit, wp in slot_paths:
                 if wp is None:
+                    continue
+                if unit in test.raw_units:
+                    base = (run_dir / f"d{unit}.base.atr").read_bytes()
+                    if wp.read_bytes() != base:
+                        raise AssertionError(f"disk D{unit}: raw image changed")
                     continue
                 files, dirs, _ = atrfs.verify_image(wp)
                 if expected_dict is not None:
@@ -1299,6 +1311,104 @@ TESTS_DEFS_EXTRA18 = [
     ),
 ]
 TESTS_DEFS += TESTS_DEFS_EXTRA18
+
+
+def ciostat_fixtures(b, geom):
+    b.root.add_file("F1.DAT", b"HELLO")
+
+
+def ciostat_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": b"TEST\x9b",
+        "TEST.COM": test_com,
+        "F1.DAT": b"HELLO",
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA19 = [
+    TestDef(
+        name="ciostat",
+        asm="test_ciostat.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=ciostat_fixtures,
+        expected=ciostat_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA19
+
+
+def raw_atr_image(sec_count, sector1=b"", dos2=False):
+    img = atrfs.AtrImage(bytearray(16), 128, sec_count,
+                         [bytearray(128) for _ in range(sec_count)], True)
+    if sector1:
+        n = min(len(sector1), 128)
+        img.sectors[0][:n] = sector1[:n]
+    if dos2:
+        # Minimal DOS 2.x boot sector (byte 7 is boot code, not $80)
+        boot = bytearray(128)
+        boot[0] = 0
+        boot[1] = 3
+        boot[2] = 0
+        boot[3] = 7
+        boot[7] = 0x14
+        img.sectors[0][:] = boot
+        # DOS 2 VTOC at sector 360 and empty directory at sector 361
+        vtoc = img.sectors[359]
+        vtoc[0] = 2
+        if sec_count >= 720:
+            vtoc[1] = 0xC3
+            vtoc[2] = 0x02
+            vtoc[3] = 0xCD
+            vtoc[4] = 0x02
+    return img.to_bytes()
+
+
+def badfmt_raw(unit, geom):
+    if unit == 2:
+        # unformatted 720x128 disk
+        return raw_atr_image(720)
+    if unit == 3:
+        # DOS 2.0 formatted 720x128 disk
+        return raw_atr_image(720, dos2=True)
+    if unit == 4:
+        # DOS 2.5 formatted 1040x128 disk
+        return raw_atr_image(1040, dos2=True)
+    if unit == 8:
+        # SpartaDOS 1.x format version ($11) with $80 signature
+        boot = bytearray(128)
+        boot[7] = 0x80
+        boot[32] = 0x11
+        return raw_atr_image(720, bytes(boot))
+    return None
+
+
+def badfmt_expected(test_com, dos_data, slot_geoms):
+    return {
+        1: ({
+            "DOS/XBW14D.DOS": dos_data,
+            "STARTUP.BAT": b"TEST\x9b",
+            "TEST.COM": test_com,
+            "AFTER.DAT": b"OK",
+        }, {"DOS"}),
+    }
+
+
+TESTS_DEFS_EXTRA20 = [
+    TestDef(
+        name="badfmt",
+        asm="test_badfmt.asm",
+        geoms=[],
+        checkpoint_geoms=[],
+        slot_geoms=[(1, "sd"), (2, "sd"), (3, "sd"), (4, "sd"), (8, "sd")],
+        slot_raw_fixtures=badfmt_raw,
+        raw_units={2, 3, 4, 8},
+        slot_expected=badfmt_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA20
 
 
 def main() -> int:
