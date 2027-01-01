@@ -80,6 +80,7 @@ Test programs
 | `test_meta.asm` | Rename, protect/unprotect, protected read/write/delete error behavior |
 | `test_dirfull.asm` | Maximum directory full (`DIRFLL`), erased-slot reuse |
 | `test_swap.asm` | Disk-change checks on OPEN via RespeQt RCl `$46/$94` (all files closed): different/same-volume IDs, geometry changes, empty slots, write-back isolation |
+| `test_cli.asm` | Command processor/batch/utility coverage: comments, leading spaces, MD/CD/TYPE/MAN/DIR/DIRS, `D:` prefix, nested `-SUB` batch, `PAUSE.COM`, batch EOF and error path (`BADCMD`) |
 
 Geometries covered:
 
@@ -103,8 +104,9 @@ runs using atarisim's `-P`/`-p` options:
 Future work: utilities
 ----------------------
 
-The first version covers the resident DOS/FMS only.  Future versions should
-exercise the external utilities in `utils/` in two ways:
+The first version covers the resident DOS/FMS plus initial command
+processor/batch/`PAUSE.COM` coverage.  Future versions should exercise more
+external utilities in `utils/` in two ways:
 
 1. Booted under BW-DOS on a test ATR and invoked through the command
    processor / `STARTUP.BAT`, inspecting the resulting filesystem and output.

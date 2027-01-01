@@ -53,11 +53,19 @@ class TestDef:
     slot_geoms: list[tuple[int, str | None]] | None = None
     slot_fixtures: callable | None = None
     slot_expected: callable | None = None
+    startup: bytes | None = None
+    stdin_data: bytes | None = None
 
 
-def run(cmd: list[str], *, timeout: float | None = 60) -> subprocess.CompletedProcess:
+def run(cmd: list[str], *, timeout: float | None = 60,
+        input_data: bytes | None = None) -> subprocess.CompletedProcess:
+    kw = {}
+    if input_data is not None:
+        kw["input"] = input_data
+    else:
+        kw["stdin"] = subprocess.DEVNULL
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          timeout=timeout, check=False)
+                          timeout=timeout, check=False, **kw)
 
 
 def ensure_dirs(path: Path) -> None:
@@ -157,13 +165,15 @@ class Suite:
         dos = b.root.add_dir("DOS")
         boot = dos.add_file("XBW14D.DOS", self.dos_data)
         b.boot_node = boot
-        b.root.add_file("STARTUP.BAT", b"TEST\x9b")
+        b.root.add_file("STARTUP.BAT",
+                        test.startup if test.startup is not None else b"TEST\x9b")
         b.root.add_file("TEST.COM", test_com)
         if test.fixtures is not None:
             test.fixtures(b, geom_name)
         return b.build()
 
-    def run_atarisim_paths(self, atr_paths: list[Path], profile: bool) -> subprocess.CompletedProcess:
+    def run_atarisim_paths(self, atr_paths: list[Path], profile: bool,
+                           input_data: bytes | None = None) -> subprocess.CompletedProcess:
         cmd = [
             self.atarisim,
             "-o", "noeditor",
@@ -175,13 +185,15 @@ class Suite:
             cmd[1:1] = ["-l", str(self.dos_lab)]
         if profile:
             cmd += ["-P", str(self.profile_bin), "-p", str(self.profile_txt)]
-        return run(cmd, timeout=self.args.timeout)
+        return run(cmd, timeout=self.args.timeout, input_data=input_data)
 
-    def run_atarisim(self, atr_path: Path, work_dir: Path, profile: bool) -> subprocess.CompletedProcess:
-        return self.run_atarisim_paths([atr_path], profile)
+    def run_atarisim(self, atr_path: Path, work_dir: Path, profile: bool,
+                     input_data: bytes | None = None) -> subprocess.CompletedProcess:
+        return self.run_atarisim_paths([atr_path], profile, input_data)
 
     def run_atarisim_slots(self, slot_paths: list[tuple[int, Path | None]],
-                           profile: bool) -> subprocess.CompletedProcess:
+                           profile: bool,
+                           input_data: bytes | None = None) -> subprocess.CompletedProcess:
         cmd = [self.atarisim, "-o", "noeditor", "-W"]
         for unit, path in slot_paths:
             val = str(path) if path is not None else ""
@@ -190,7 +202,7 @@ class Suite:
             cmd[1:1] = ["-l", str(self.dos_lab)]
         if profile:
             cmd += ["-P", str(self.profile_bin), "-p", str(self.profile_txt)]
-        return run(cmd, timeout=self.args.timeout)
+        return run(cmd, timeout=self.args.timeout, input_data=input_data)
 
     def check_guest(self, p: subprocess.CompletedProcess) -> tuple[bool, str]:
         out = p.stdout.decode("latin1", errors="replace")
@@ -239,7 +251,7 @@ class Suite:
         run_path.write_bytes(base.to_bytes())
         prof = self.profile_enabled and stop_after == 0
         try:
-            p = self.run_atarisim(run_path, run_dir, prof)
+            p = self.run_atarisim(run_path, run_dir, prof, test.stdin_data)
         except subprocess.TimeoutExpired:
             return False, "atarisim timeout"
         ok, msg = self.check_guest(p)
@@ -271,7 +283,8 @@ class Suite:
                 dos = b.root.add_dir("DOS")
                 boot = dos.add_file("XBW14D.DOS", self.dos_data)
                 b.boot_node = boot
-                b.root.add_file("STARTUP.BAT", b"TEST\x9b")
+                b.root.add_file("STARTUP.BAT",
+                                test.startup if test.startup is not None else b"TEST\x9b")
                 b.root.add_file("TEST.COM", test_com)
             if test.multi_fixtures is not None:
                 test.multi_fixtures(b, unit, geom)
@@ -293,7 +306,7 @@ class Suite:
             work_paths.append(wp)
         prof = self.profile_enabled and stop_after == 0
         try:
-            p = self.run_atarisim_paths(work_paths, prof)
+            p = self.run_atarisim_paths(work_paths, prof, test.stdin_data)
         except subprocess.TimeoutExpired:
             return False, "atarisim timeout"
         ok, msg = self.check_guest(p)
@@ -372,7 +385,8 @@ class Suite:
                 dos = b.root.add_dir("DOS")
                 boot = dos.add_file("XBW14D.DOS", self.dos_data)
                 b.boot_node = boot
-                b.root.add_file("STARTUP.BAT", b"TEST\x9b")
+                b.root.add_file("STARTUP.BAT",
+                                test.startup if test.startup is not None else b"TEST\x9b")
                 b.root.add_file("TEST.COM", test_com)
             if test.slot_fixtures is not None:
                 test.slot_fixtures(b, unit, geom)
@@ -399,7 +413,7 @@ class Suite:
             present_units.append(unit)
         prof = self.profile_enabled and stop_after == 0
         try:
-            p = self.run_atarisim_slots(slot_paths, prof)
+            p = self.run_atarisim_slots(slot_paths, prof, test.stdin_data)
         except subprocess.TimeoutExpired:
             return False, "atarisim timeout"
         ok, msg = self.check_guest(p)
@@ -893,6 +907,96 @@ TESTS_DEFS_EXTRA9 = [
     ),
 ]
 TESTS_DEFS += TESTS_DEFS_EXTRA9
+
+
+CLI_README = b"README CONTENT\x9b"
+CLI_STARTUP_LINES = [
+    b"; comment line",
+    b"  MD D1:CLIDIR",
+    b"MD D1:CLIDIR>SUB",
+    b"CD D1:CLIDIR",
+    b"CD D1:>",
+    b"TYPE D1:README.TXT",
+    b"MAN D1:README.TXT",
+    b"DIR D1:CLIDIR",
+    b"DIRS D1:",
+    b"PAUSE Hello",
+    b"D:TYPE README.TXT",
+    b"-SUB",
+]
+CLI_STARTUP = b"".join(l + b"\x9b" for l in CLI_STARTUP_LINES)
+CLI_SUB_LINES = [
+    b"; nested batch",
+    b"MD D1:CLIDIR>SUB>DEEP",
+    b"TYPE D1:README.TXT",
+]
+CLI_SUB = b"".join(l + b"\x9b" for l in CLI_SUB_LINES)
+
+
+def cli_fixtures(b, geom):
+    b.root.add_file("README.TXT", CLI_README)
+    b.root.add_file("SUB.BAT", CLI_SUB)
+    b.root.add_file("PAUSE.COM",
+                    (ROOT / "build/disk/dos/pause.com").read_bytes())
+
+
+def cli_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": CLI_STARTUP,
+        "TEST.COM": test_com,
+        "README.TXT": CLI_README,
+        "SUB.BAT": CLI_SUB,
+        "PAUSE.COM": (ROOT / "build/disk/dos/pause.com").read_bytes(),
+    }
+    return files, {"DOS", "CLIDIR", "CLIDIR/SUB", "CLIDIR/SUB/DEEP"}
+
+
+TESTS_DEFS_EXTRA10 = [
+    TestDef(
+        name="cli",
+        asm="test_cli.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=cli_fixtures,
+        expected=cli_expected,
+        startup=CLI_STARTUP,
+        stdin_data=b"\nTEST\n",
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA10
+
+
+CLI_ERR_STARTUP = b"; error path\x9b  BADCMD\x9b"
+
+
+def clierr_fixtures(b, geom):
+    b.root.add_file("README.TXT", CLI_README)
+
+
+def clierr_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": CLI_ERR_STARTUP,
+        "TEST.COM": test_com,
+        "README.TXT": CLI_README,
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA11 = [
+    TestDef(
+        name="clierr",
+        asm="test_cli.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=clierr_fixtures,
+        expected=clierr_expected,
+        startup=CLI_ERR_STARTUP,
+        stdin_data=b"TEST\n",
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA11
 
 
 def main() -> int:
