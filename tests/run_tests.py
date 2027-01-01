@@ -7,6 +7,7 @@ import argparse
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,7 @@ class TestDef:
     slot_expected: callable | None = None
     startup: bytes | None = None
     stdin_data: bytes | None = None
+    cart_asm: str | None = None
 
 
 def run(cmd: list[str], *, timeout: float | None = 60,
@@ -107,6 +109,22 @@ def compile_test(mads: str, asm_path: Path, out_path: Path, defines: dict[str, i
             f"MADS failed for {asm_path}:\n{p.stdout.decode(errors='replace')}\n"
             f"{p.stderr.decode(errors='replace')}"
         )
+
+
+def build_cart(mads: str, asm_path: Path, out_path: Path) -> None:
+    ensure_dirs(out_path.parent)
+    obx_path = out_path.with_suffix(".obx")
+    p = run([mads, f"-o:{obx_path}", str(asm_path)])
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"MADS failed for {asm_path}:\n{p.stdout.decode(errors='replace')}\n"
+            f"{p.stderr.decode(errors='replace')}"
+        )
+    data = obx_path.read_bytes()
+    if len(data) != 0x2000:
+        raise RuntimeError(f"cartridge image {asm_path} is {len(data)} bytes, expected 8192")
+    checksum = sum(data) & 0xFFFFFFFF
+    out_path.write_bytes(struct.pack(">4sIII", b"CART", 1, checksum, 0) + data)
 
 
 def source_checkpoint_steps(asm_path: Path) -> list[int]:
@@ -173,12 +191,15 @@ class Suite:
         return b.build()
 
     def run_atarisim_paths(self, atr_paths: list[Path], profile: bool,
-                           input_data: bytes | None = None) -> subprocess.CompletedProcess:
+                           input_data: bytes | None = None,
+                           cart_path: Path | None = None) -> subprocess.CompletedProcess:
         cmd = [
             self.atarisim,
             "-o", "noeditor",
             "-W",
         ]
+        if cart_path is not None:
+            cmd += ["-C", str(cart_path)]
         for p in atr_paths:
             cmd += ["-I", str(p)]
         if self.dos_lab.exists():
@@ -188,8 +209,9 @@ class Suite:
         return run(cmd, timeout=self.args.timeout, input_data=input_data)
 
     def run_atarisim(self, atr_path: Path, work_dir: Path, profile: bool,
-                     input_data: bytes | None = None) -> subprocess.CompletedProcess:
-        return self.run_atarisim_paths([atr_path], profile, input_data)
+                     input_data: bytes | None = None,
+                     cart_path: Path | None = None) -> subprocess.CompletedProcess:
+        return self.run_atarisim_paths([atr_path], profile, input_data, cart_path)
 
     def run_atarisim_slots(self, slot_paths: list[tuple[int, Path | None]],
                            profile: bool,
@@ -241,7 +263,8 @@ class Suite:
             raise AssertionError(f"dirs {sorted(dirs)} != expected {sorted(exp_dirs)}")
 
     def run_one(self, test: TestDef, geom: str, test_com: bytes, stop_after: int,
-                expected: tuple[dict[str, bytes], set[str]] | None) -> tuple[bool, str]:
+                expected: tuple[dict[str, bytes], set[str]] | None,
+                cart_path: Path | None = None) -> tuple[bool, str]:
         run_dir = self.build / "runs" / test.name / f"{geom}-stop{stop_after}"
         ensure_dirs(run_dir)
         base = self.make_base_image(test, geom, test_com)
@@ -251,7 +274,7 @@ class Suite:
         run_path.write_bytes(base.to_bytes())
         prof = self.profile_enabled and stop_after == 0
         try:
-            p = self.run_atarisim(run_path, run_dir, prof, test.stdin_data)
+            p = self.run_atarisim(run_path, run_dir, prof, test.stdin_data, cart_path)
         except subprocess.TimeoutExpired:
             return False, "atarisim timeout"
         ok, msg = self.check_guest(p)
@@ -487,6 +510,15 @@ class Suite:
             return self.run_multi_test(test)
         asm_path = TESTS / test.asm
         steps = source_checkpoint_steps(asm_path)
+        cart_path = None
+        if test.cart_asm:
+            cart_path = self.build / "compiled" / test.name / "TESTCAR.CAR"
+            try:
+                build_cart(self.mads, TESTS / test.cart_asm, cart_path)
+            except Exception as e:
+                print(f"FAIL {test.name}: {e}", file=sys.stderr)
+                self.fail = True
+                return
         for geom in test.geoms:
             nsec, ssz = GEOMETRIES[geom]
             comp_dir = self.build / "compiled" / test.name / geom
@@ -504,7 +536,7 @@ class Suite:
                 continue
             test_com = com_path.read_bytes()
             expected = test.expected(test_com, self.dos_data, geom) if test.expected else None
-            ok, msg = self.run_one(test, geom, test_com, 0, expected)
+            ok, msg = self.run_one(test, geom, test_com, 0, expected, cart_path)
             if ok:
                 print(f"PASS {test.name}/{geom}")
             else:
@@ -529,7 +561,7 @@ class Suite:
                         print(f"FAIL {test.name}/{geom}/stop{stop}: {e}", file=sys.stderr)
                         self.fail = True
                         continue
-                    ok2, msg2 = self.run_one(test, geom, cpath.read_bytes(), stop, None)
+                    ok2, msg2 = self.run_one(test, geom, cpath.read_bytes(), stop, None, cart_path)
                     if ok2:
                         print(f"PASS {test.name}/{geom}/stop{stop}")
                     else:
@@ -1241,6 +1273,32 @@ TESTS_DEFS_EXTRA17 = [
     ),
 ]
 TESTS_DEFS += TESTS_DEFS_EXTRA17
+
+
+CAR_STARTUP = b"CAR\x9bTEST\x9b"
+
+
+def car_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": CAR_STARTUP,
+        "TEST.COM": test_com,
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA18 = [
+    TestDef(
+        name="car",
+        asm="test_car.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        expected=car_expected,
+        startup=CAR_STARTUP,
+        cart_asm="test_car_cart.asm",
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA18
 
 
 def main() -> int:

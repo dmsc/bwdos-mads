@@ -59,9 +59,10 @@ Harness layout
   entries/parent links, 23-byte entries crossing sector boundaries, erased
   slots, and expected file contents.
 - `run_tests.py` — builds test images with `mkatr` boot templates, compiles
-  each test with MADS, runs `atarisim -W`, verifies output and all resulting
-  ATR images, and runs checkpoint prefixes (`STOP_AFTER=N`) to check
-  filesystem consistency after every mutation.
+  each test with MADS, runs `atarisim -W` (plus `-C` for the CART cartridge
+  test), verifies output and all resulting ATR images, and runs checkpoint
+  prefixes (`STOP_AFTER=N`) to check filesystem consistency after every
+  mutation.
 - `profile_coverage.py` — summarizes the accumulated atarisim profile against
   the DOS listing and labels.
 
@@ -84,6 +85,7 @@ Test programs
 | `test_api.asm` | Page 7 header/vectors, COMTAB fields, CONVDC, GETTD/SETTD and TDOVER/ODATER/OTIMER timestamps, CRNAME, XIO 40 LOAD/RUN with INIT/RUN vectors, direct DIVIO/XDIVIO HardCopy, XIO 47 CHKDSK fields/free-space accounting, POINT errors, invalid XIO/open modes, wildcard exclusion, filename `/A` append, and FEXIST |
 | `test_dirlist.asm` | Mode 6 directory listings (short `DIRS` and long `DIR` formats), single-listing limit, direct directory access via `aux+16` path and `aux+32` filename, `POINT 0` pseudo-entry metadata, directory creation by direct open, and relative `<` parent path with CWD |
 | `test_cprun.asm` | CP `LOAD` command, `RUN address` hex parsing, and `RUN` without parameter via `RUNLOC` |
+| `test_car.asm` | CP `CAR` command with a minimal 8K CART cartridge (`test_car_cart.asm`): cartridge START marker, ROM signature/flags and return to CP |
 | `test_warm.asm` | Simulated XL OS `WARMSV` setup (page 0/2/3 clear, HATABS defaults, PUPBT/margins, `CIOINV` and `E:` IOCB0 reopen), `DOSINI` warm-reset path (`RESET`/`RINIT`/`CMTAD`/`RESINI`), rewriting `STARTUP.BAT` to load `TEST2.COM`, restored root CWD, `HATABS`/IOCB state, and post-reset file I/O |
 
 Geometries covered:
@@ -110,10 +112,10 @@ Future work: utilities
 
 The current suite covers the resident DOS/FMS, command processor internals,
 programmer/FMS APIs, directory formats, batch and `PAUSE.COM`/`PRINT`
-paths (accumulated installed resident DOS code coverage is about 97.6%,
-437/441 code labels; boot-only relocation/startup code above SMEMLO is
-excluded. Remaining code is cartridge/`CAR`, undocumented XIO/STAT, and an
-internal error guard).  Future versions should exercise more
+paths (accumulated installed resident DOS code coverage is about 98.5%,
+438/441 code labels; boot-only relocation/startup code above SMEMLO is
+excluded. Remaining code is undocumented XIO/STAT and an internal error
+guard).  Future versions should exercise more
 external utilities in `utils/` in two ways:
 
 1. Booted under BW-DOS on a test ATR and invoked through the command
