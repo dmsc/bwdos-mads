@@ -137,8 +137,35 @@ start:
 	SETEXP	FNMSMT
 	JSR	t_check_err
 
-* --- Step 6: FMS mode permission checks (LDSA errors) ---
+* --- Step 6: direct open of protected directory for update -> FNMSMT ---
 	SETSTEP	6
+	; Opening a protected directory with direct-directory access (+32) and
+	; update mode (12+32=44) must be rejected by the protection check.
+	LDA	#<pdir_name
+	STA	T_NAME
+	LDA	#>pdir_name
+	STA	T_NAME+1
+	LDA	#44
+	LDX	#$10
+	JSR	t_open
+	SETEXP	FNMSMT
+	JSR	t_check_err
+
+	; Read-only direct access to the same protected directory still works.
+	LDA	#<pdir_name
+	STA	T_NAME
+	LDA	#>pdir_name
+	STA	T_NAME+1
+	LDA	#36
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+* --- Step 7: FMS mode permission checks (LDSA errors) ---
+	SETSTEP	7
 	; Create an empty write-only file, then pretend current IOCB is read
 	; so mini65's CIO layer forwards the GET to BW-DOS -> WRONLY (131)
 	LDA	#<wo_name
@@ -194,8 +221,8 @@ start:
 	JSR	t_close
 	JSR	t_check_ok
 
-* --- Step 7: HardCopy to K: fails on PUT and auto-disables ---
-	SETSTEP	7
+* --- Step 8: HardCopy to K: fails on PUT and auto-disables ---
+	SETSTEP	8
 	LDA	$0A
 	STA	T_CM
 	LDA	$0B

@@ -88,7 +88,7 @@ Test programs
 | `test_car.asm` | CP `CAR` command with a minimal 8K CART cartridge (`test_car_cart.asm`): cartridge START marker, ROM signature/flags and return to CP |
 | `test_ciostat.asm` | CIO STATUS (`ICCOM=13`) on closed/open disk IOCBs (`DSTAT`/internal XIO 41/`STAT`), missing-file behavior, and direct XIO 41 rejection (`DINVCM`) |
 | `test_badfmt.asm` | Non-formatted, DOS 2.0, DOS 2.5 and old SpartaDOS-version disk fixtures: `OPEN` failures return `DSKFMT` (`BGNOPNE`), raw images unchanged, D1 still usable |
-| `test_edge.asm` | Page 7 `$70C JMP SIO`, `D:...` colon-at-1 filenames, `DOS` directory read fallback, D5 `INDEV`, protected-directory `DELDIR` `FNMSMT`, FMS read/write permission errors, HardCopy `K:` abort/disable path |
+| `test_edge.asm` | Page 7 `$70C JMP SIO`, `D:...` colon-at-1 filenames, `DOS` directory read fallback, D5 `INDEV`, protected-directory `DELDIR` `FNMSMT`, direct open of protected directory for update (`FNMSMT`) and read-only access, FMS read/write permission errors, HardCopy `K:` abort/disable path |
 | `test_eof.asm` | HardCopy active + batch stopped: E: GETCHR EOF through EGET wrapper (`0D0C`) and clean `XDIVIO` shutdown |
 | `test_bigwrite.asm` | 64 KiB sequential file write crossing the 24-bit file-position carry (`FCBPOS+2`) |
 | `test_warm.asm` | Simulated XL OS `WARMSV` setup (page 0/2/3 clear, HATABS defaults, PUPBT/margins, `CIOINV` and `E:` IOCB0 reopen), `DOSINI` warm-reset path (`RESET`/`RINIT`/`CMTAD`/`RESINI`), rewriting `STARTUP.BAT` to load `TEST2.COM`, restored root CWD, `HATABS`/IOCB state, and post-reset file I/O |
@@ -118,7 +118,7 @@ Future work: utilities
 The current suite covers the resident DOS/FMS, command processor internals,
 programmer/FMS APIs, directory formats, batch and `PAUSE.COM`/`PRINT`
 paths (accumulated installed resident DOS code coverage is **100.0%**,
-1761/1761 instruction slots and 441/441 code labels; boot-only
+1759/1759 instruction slots and 441/441 code labels; boot-only
 relocation/startup code above SMEMLO is excluded).  Future versions should exercise more
 external utilities in `utils/` in two ways:
 
