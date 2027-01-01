@@ -657,6 +657,76 @@ chkf_loop:
 	STA	V_TMP2
 	JSR	check_dsk_free
 
+	; in-place update without sector allocation must also change sequence
+	; create one-sector CHKF.DAT again
+	LDA	#<chkfname
+	STA	T_NAME
+	LDA	#>chkfname
+	STA	T_NAME+1
+	LDA	#8
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDA	#<seqdata
+	STA	T_BUF
+	LDA	#>seqdata
+	STA	T_BUF+1
+	LDA	#4
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_write
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+	JSR	do_chkdsk
+	JSR	t_check_ok
+	JSR	check_seq_changed
+
+	; overwrite 4 bytes in place in update mode (same allocated sector)
+	LDA	#<chkfname
+	STA	T_NAME
+	LDA	#>chkfname
+	STA	T_NAME+1
+	LDA	#12
+	LDX	#$10
+	JSR	t_open
+	JSR	t_check_ok
+	LDA	#<seqdata
+	STA	T_BUF
+	LDA	#>seqdata
+	STA	T_BUF+1
+	LDA	#4
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$10
+	JSR	t_write
+	JSR	t_check_ok
+	LDX	#$10
+	JSR	t_close
+	JSR	t_check_ok
+
+	JSR	do_chkdsk
+	JSR	t_check_ok
+	JSR	check_seq_changed
+
+	; clean up temporary file and confirm free count restored
+	LDA	#<chkfname
+	STA	T_NAME
+	LDA	#>chkfname
+	STA	T_NAME+1
+	LDA	#33
+	LDX	#$20
+	JSR	t_xio_name
+	JSR	t_check_ok
+	JSR	do_chkdsk
+	JSR	t_check_ok
+	JSR	check_dsk_free
+
 * --- Step 8: POINT past EOF error and invalid XIO command ---
 	SETSTEP 8
 	LDA	#<pointname
@@ -1118,6 +1188,7 @@ api_t1	DTA	C'D1:APIT1.DAT',$9B
 api_t2	DTA	C'D1:APIT2.DAT',$9B
 t1_data	DTA	C'T1'
 t2_data	DTA	C'T2'
+seqdata	DTA	C'WXYZ'
 name_t1	DTA	C'APIT1   DAT'
 name_t2	DTA	C'APIT2   DAT'
 time_t1	DTA	15,6,99,12,34,56
