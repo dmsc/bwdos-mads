@@ -1208,6 +1208,41 @@ TESTS_DEFS_EXTRA16 = [
 TESTS_DEFS += TESTS_DEFS_EXTRA16
 
 
+def warm_fixtures(b, geom):
+    test_node = next(ch for ch in b.root.entries
+                     if ch.name == atrfs.atari_name("TEST.COM"))
+    b.root.add_file("TEST2.COM", test_node.content)
+    b.root.add_file("MARKER.DAT", b"POST")
+    b.root.add_dir("SUB")
+
+
+def warm_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": b"TEST2\x9b",
+        "TEST.COM": test_com,
+        "TEST2.COM": test_com,
+        "MARKER.DAT": b"POST",
+        "STAGE2.DAT": b"S2",
+        "AFTER.DAT": b"OK",
+    }
+    return files, {"DOS", "SUB"}
+
+
+TESTS_DEFS_EXTRA17 = [
+    TestDef(
+        name="warm",
+        asm="test_warm.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=warm_fixtures,
+        expected=warm_expected,
+        stdin_data=b"-STARTUP\n",
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA17
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mads", default=os.environ.get("MADS", "mads"))
