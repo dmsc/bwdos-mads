@@ -87,18 +87,22 @@ def main() -> int:
     addrs, never, nlines = parse_profile(prof)
     ins = parse_listing(Path(args.lst))
     labels = parse_labels(Path(args.lab))
-    # Only consider DOS resident code range ($700..$1E9D).
-    code = {a: s for a, s in ins.items() if 0x700 <= a < 0x1F00}
+    # Only consider installed DOS resident code below SMEMLO.  Boot-only
+    # relocation/startup code at or above SMEMLO runs before relocation from
+    # temporary high memory and is not part of the installed resident DOS.
+    smemlo = next((a for a, n in labels if n == "SMEMLO"), 0x1E9D)
+    code = {a: s for a, s in ins.items() if 0x700 <= a < smemlo}
     covered = sorted(a for a in code if a in addrs)
     uncovered = sorted(a for a in code if a not in addrs)
     pct = 100.0 * len(covered) / len(code) if code else 0.0
-    code_labels = [(a, n) for a, n in labels if 0x700 <= a < 0x1F00 and a in code]
+    code_labels = [(a, n) for a, n in labels if 0x700 <= a < smemlo and a in code]
     cov_labels = [(a, n) for a, n in code_labels if a in addrs]
     uncov_labels = [(a, n) for a, n in code_labels if a not in addrs]
 
     lines = []
     lines.append(f"Profile: {prof}")
     lines.append(f"Executed instructions in profile: {len(addrs)} (lines {nlines})")
+    lines.append(f"Resident DOS code range: $0700..${smemlo - 1:04X} (SMEMLO=${smemlo:04X})")
     lines.append(f"DOS code instructions (listing): {len(code)}")
     lines.append(f"Covered: {len(covered)} ({pct:.1f}%), uncovered: {len(uncovered)}")
     lines.append(f"Never-taken branches in profile: {never}")
