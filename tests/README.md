@@ -1,0 +1,115 @@
+BW-DOS testsuite
+================
+
+This directory contains an automated test suite for BW-DOS, running under
+`atarisim` (mini65-sim).  Tests are small MADS 6502 programs that boot BW-DOS
+from a test ATR image, execute through the real DOS/CIO/XIO code paths, and
+report `TEST:PASS` / `TEST:FAIL ...` on E: before ending with `BRK`.
+
+The host side independently builds test images and verifies the complete
+SpartaDOS/BW-DOS filesystem after each run.
+
+Requirements
+------------
+
+- `mads` (the tests assemble with both MADS 2.1.5 and 2.1.8)
+- `mkatr` (used to create boot-code templates for the image builder)
+- an `atarisim` with repeatable `-I`, empty `-I-` slots and `-W` write-back.
+  Locally this is usually `../mini65-work/build/atarisim`.
+  `tests/patches/mini65-multidisk.patch` contains the mini65-sim source patch
+  against commit `ff22ff4c850905173c89466a6ca0f844e80fcc90`; the CI workflow
+  clones and builds that patched emulator until the mini65 changes are merged
+  upstream.
+
+Running
+-------
+
+From the repository root:
+
+```sh
+make test                           # build DOS and run the testsuite
+make profile                        # run tests, accumulate profile, coverage
+make test ATARISIM=/path/to/atarisim
+make test MADS=./mads MKATR=mkatr/mkatr ATARISIM=mini65/build/atarisim
+```
+
+Or directly:
+
+```sh
+python3 tests/run_tests.py --filter files --atarisim ../mini65-work/build/atarisim
+python3 tests/run_tests.py --list
+python3 tests/run_tests.py --profile
+python3 tests/profile_coverage.py
+```
+
+`build/tests/` holds generated ATR snapshots and logs; successful runs clean
+up their individual run directories.  Failing runs keep the ATR image and
+stdout/stderr under `build/tests/runs/<test>/`.
+
+Harness layout
+--------------
+
+- `common/testlib.inc` — CIO/XIO helpers, assertions, deterministic pattern
+  generator, checkpoints, PASS/FAIL reporting.
+- `atrfs.py` — ATR reader/writer, bootable SpartaDOS/BW-DOS image builder
+  (including high-sector fixture placement), and independent filesystem
+  verifier.  The verifier checks superblock fields, bitmap/free counts,
+  reserved sectors, map chains, data-sector ownership, directory pseudo
+  entries/parent links, 23-byte entries crossing sector boundaries, erased
+  slots, and expected file contents.
+- `run_tests.py` — builds test images with `mkatr` boot templates, compiles
+  each test with MADS, runs `atarisim -W`, verifies output and all resulting
+  ATR images, and runs checkpoint prefixes (`STOP_AFTER=N`) to check
+  filesystem consistency after every mutation.
+- `profile_coverage.py` — summarizes the accumulated atarisim profile against
+  the DOS listing and labels.
+
+Test programs
+-------------
+
+| Test | Coverage |
+|---|---|
+| `test_files.asm` | Create/write/read/EOF, truncate, append, update mode, POINT/NOTE/GETLEN, delete, error paths |
+| `test_sizes.asm` | Sector-size and map-chain boundary files, multi-map file creation/read/truncate/delete |
+| `test_dirs.asm` | MD/RD/CD, nested paths, per-drive cwd, directory expansion across sectors, error codes |
+| `test_channels.asm` | Concurrent IOCB channels for read/write/append/directory, independent file positions, FCB limit/reopen |
+| `test_multidisk.asm` | D1–D4 mixed geometries, interleaved I/O across drives, same names, per-drive cwd, SIO status/timeout |
+| `test_limits.asm` | Disk-full write failure and recovery, large filler deletion, post-failure allocation |
+| `test_highsectors.asm` | Fixture files/maps near the end of the disk, high-sector bitmap access, in-place update and delete |
+| `test_meta.asm` | Rename, protect/unprotect, protected read/write/delete error behavior |
+| `test_dirfull.asm` | Maximum directory full (`DIRFLL`), erased-slot reuse |
+
+Geometries covered:
+
+- Standard: 720×128, 1040×128, 720×256, 1440×256.
+- Large real sizes: 65535×128, 65535×256.
+- Bitmap boundary sizes: 1023×128, 1024×128, 2047×256, 2048×256,
+  4095×256, 4096×256.
+
+Profiles
+--------
+
+`make profile` accumulates profiling data across all normal (non-checkpoint)
+runs using atarisim's `-P`/`-p` options:
+
+- `build/tests/atarisim-profile.bin` — binary profile accumulator.
+- `build/tests/atarisim-profile.prof` — final cumulative text profile with
+  labels from `build/lst/xbw14d.lab` and branch/cross-page annotations.
+- `build/tests/profile-coverage.txt` — instruction/label coverage summary and
+  uncovered code candidates derived from the DOS listing.
+
+Future work: utilities
+----------------------
+
+The first version covers the resident DOS/FMS only.  Future versions should
+exercise the external utilities in `utils/` in two ways:
+
+1. Booted under BW-DOS on a test ATR and invoked through the command
+   processor / `STARTUP.BAT`, inspecting the resulting filesystem and output.
+2. Where supported, run directly under atarisim's integrated DOS (`-R
+   <hostdir>`) against a host directory tree, which is faster and tests
+   utility logic independently of SIO/ATR handling.
+
+Some utilities will remain BW-DOS-image-only (raw SIO tools such as FORMAT,
+or paths depending on unimplemented integrated-DOS features such as
+directory reading); those limitations should be documented per utility.

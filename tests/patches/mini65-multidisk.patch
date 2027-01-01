@@ -1,0 +1,826 @@
+diff --git a/Makefile b/Makefile
+index 7109e15..4a23012 100644
+--- a/Makefile
++++ b/Makefile
+@@ -56,10 +56,10 @@ $(ODIR)/atari.o: src/atari.c src/atari.h src/sim65.h src/atcio.h src/atsio.h \
+ 	src/cart.h src/mathpack.h src/hw.h src/atari_font.h src/cioload_bin.h
+ $(ODIR)/atcio.o: src/atcio.c src/atcio.h src/atedit.h src/sim65.h src/atari.h src/dosfname.h
+ $(ODIR)/atedit.o: src/atedit.c src/atedit.h src/atari.h src/atcio.h src/atari_mem.h src/ciodev.h
+-$(ODIR)/atsio.o: src/atsio.c src/atsio.h src/sim65.h src/atari.h
++$(ODIR)/atsio.o: src/atsio.c src/atsio.h src/sim65.h src/atari.h src/atari_mem.h
+ $(ODIR)/dosfname.o: src/dosfname.c src/dosfname.h
+ $(ODIR)/hw.o: src/hw.c src/hw.h src/sim65.h
+-$(ODIR)/main.o: src/main.c src/atari.h src/cart.h src/sim65.h
++$(ODIR)/main.o: src/main.c src/atari.h src/atsio.h src/cart.h src/sim65.h
+ $(ODIR)/cart.o: src/cart.c src/cart.h src/atari_mem.h src/sim65.h
+ $(ODIR)/mathpack.o: src/mathpack.c src/mathpack.h src/sim65.h src/mathpack_bin.h
+ $(ODIR)/sim65.o: src/sim65.c src/sim65.h
+diff --git a/README.md b/README.md
+index 3487365..343d82b 100644
+--- a/README.md
++++ b/README.md
+@@ -64,6 +64,13 @@ Addresses are shown as `PP:LLLL`, where `PP` is the top two hex digits
+ of the 5-digit physical address and `LLLL` is the logical address (the
+ low 3 hex digits are shared).
+ 
++Disk images can be attached to SIO units D1..D8 with repeated `-I` options;
++each `-I` advances to the next unit and `-I-` reserves an empty unit.  With
++no `-I` option, an in-memory 720-sector disk is available on D1.  When `-I`
++options are used and no executable is given, D1 is booted if present.
++`-W` writes modified disk images back to their original ATR files on exit.
++Paths specified more than once with `-I` are rejected.
++
+ Advanced options include `-o font` (Atari font at `$E000-$E3FF`) and
+ `-o cioload` (install a 6502 XEX loader at `$0400` that reads through
+ CIO channel 1 on `C:` from the host XEX file passed on the command line).
+diff --git a/src/atari.h b/src/atari.h
+index 5b0c634..135caee 100644
+--- a/src/atari.h
++++ b/src/atari.h
+@@ -17,6 +17,7 @@
+  */
+ #pragma once
+ 
++#include "atsio.h"
+ #include "sim65.h"
+ 
+ // Emulated Atari OS variables used by the system, CIO and editor.
+diff --git a/src/atsio.c b/src/atsio.c
+index f2ae2a0..03bc7a5 100644
+--- a/src/atsio.c
++++ b/src/atsio.c
+@@ -25,6 +25,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/stat.h>
+ 
+ // SIO defs
+ #define SIOV   (0xE459) // Vector to SIO
+@@ -63,18 +64,83 @@ enum
+     SIO_EDONE = 0x90
+ };
+ 
+-// The contents of the disk image
+-static uint8_t default_image_data[720 * 128];
+-static struct
++// Disk slots, numbered D1..D8
++struct disk_slot
+ {
+     uint8_t *data;
++    uint8_t header[16];
++    char *path;
+     unsigned sec_size;
+     unsigned sec_count;
+-} disk_image = { default_image_data, 128, 720 };
++    int present;
++    int owns_data;
++    int has_header;
++    int dirty;
++};
+ 
+-// Load disk image from file
+-int atari_sio_load_image(sim65 s, const char *file_name)
++static uint8_t default_image_data[720 * 128];
++static struct disk_slot disks[ATARI_SIO_MAX_UNITS];
++
++static int valid_unit(int unit)
++{
++    return unit >= 1 && unit <= ATARI_SIO_MAX_UNITS;
++}
++
++static void clear_slot(struct disk_slot *d)
++{
++    if (d->owns_data)
++        free(d->data);
++    free(d->path);
++    memset(d, 0, sizeof(*d));
++}
++
++static char *dup_string(const char *str)
++{
++    size_t len = strlen(str) + 1;
++    char *copy = malloc(len);
++    if (copy)
++        memcpy(copy, str, len);
++    return copy;
++}
++
++static int same_host_file(const char *a, const char *b)
++{
++    if (strcmp(a, b) == 0)
++        return 1;
++    struct stat sa, sb;
++    if (stat(a, &sa) != 0 || stat(b, &sb) != 0)
++        return 0;
++    return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
++}
++
++static int find_disk_by_path(int unit, const char *file_name)
++{
++    for (int i = 0; i < ATARI_SIO_MAX_UNITS; i++)
++    {
++        if (i + 1 != unit && disks[i].present && disks[i].path && same_host_file(disks[i].path, file_name))
++            return i + 1;
++    }
++    return 0;
++}
++
++// Load disk image from file into a disk unit
++int atari_sio_add_disk(sim65 s, int unit, const char *file_name)
+ {
++    if (!valid_unit(unit))
++    {
++        sim65_eprintf(s, "invalid SIO disk unit %d", unit);
++        return 1;
++    }
++    if (!file_name)
++        return 1;
++    int dup_unit = find_disk_by_path(unit, file_name);
++    if (dup_unit)
++    {
++        sim65_eprintf(s, "disk image '%s' already loaded in unit %d",
++                      file_name, dup_unit);
++        return 1;
++    }
++
+     FILE *f = fopen(file_name, "rb");
+     if (!f)
+     {
+@@ -82,77 +148,316 @@ int atari_sio_load_image(sim65 s, const char *file_name)
+                       file_name, strerror(errno));
+         return 1;
+     }
+-    else
++
++    // Get header
++    uint8_t hdr[16];
++    if (1 != fread(hdr, 16, 1, f))
+     {
+-        // Get header
+-        uint8_t hdr[16];
+-        if (1 != fread(hdr, 16, 1, f))
+-        {
+-            sim65_eprintf(s, "%s: can´t read ATR header", file_name);
+-            fclose(f);
+-            return 1;
+-        }
+-        if (hdr[0] != 0x96 || hdr[1] != 0x02)
+-        {
+-            sim65_eprintf(s, "%s: not an ATR image", file_name);
+-            fclose(f);
+-            return 1;
+-        }
+-        unsigned ssz = hdr[4] | (hdr[5] << 8);
+-        if (ssz != 128 && ssz != 256)
+-        {
+-            sim65_eprintf(s, "%s: unsupported ATR sector size (%d)", file_name, ssz);
+-            fclose(f);
+-            return 1;
+-        }
+-        unsigned isz = (hdr[2] << 4) | (hdr[3] << 12) | (hdr[6] << 20);
+-        // Some images store full size fo the first 3 sectors, others store
+-        // 128 bytes for those:
+-        unsigned pad_size    = isz % ssz == 0 ? 0 : (ssz - 128) * 3;
+-        unsigned num_sectors = (isz + pad_size) / ssz;
+-        if (isz >= 0x1000000 || num_sectors * ssz - pad_size != isz)
++        sim65_eprintf(s, "%s: can´t read ATR header", file_name);
++        fclose(f);
++        return 1;
++    }
++    if (hdr[0] != 0x96 || hdr[1] != 0x02)
++    {
++        sim65_eprintf(s, "%s: not an ATR image", file_name);
++        fclose(f);
++        return 1;
++    }
++    unsigned ssz = hdr[4] | (hdr[5] << 8);
++    if (ssz != 128 && ssz != 256)
++    {
++        sim65_eprintf(s, "%s: unsupported ATR sector size (%d)", file_name, ssz);
++        fclose(f);
++        return 1;
++    }
++    unsigned isz = (hdr[2] << 4) | (hdr[3] << 12) | (hdr[6] << 20);
++    // Some images store full size for the first 3 sectors, others store
++    // 128 bytes for those.  For 256-byte disks with fewer than 3 sectors,
++    // the standard layout stores all sectors as 128 bytes.
++    unsigned num_sectors;
++    int first_short = 0;
++    if (ssz == 256 && isz < 3 * 128)
++    {
++        if (isz == 0 || isz % 128 != 0)
+         {
+             sim65_eprintf(s, "%s: invalid ATR image size (%d)", file_name, isz);
+             fclose(f);
+             return 1;
+         }
+-        // Allocate new storage
+-        uint8_t *data = malloc((size_t)ssz * num_sectors);
+-        if (!data)
++        first_short = 1;
++        num_sectors = isz / 128;
++    }
++    else
++    {
++        unsigned pad_size = isz % ssz == 0 ? 0 : (ssz - 128) * 3;
++        first_short       = pad_size != 0;
++        num_sectors       = (isz + pad_size) / ssz;
++    }
++    unsigned first_sectors = num_sectors < 3 ? num_sectors : 3;
++    unsigned content_size  = num_sectors * ssz - (first_short ? first_sectors * (ssz - 128) : 0);
++    if (isz >= 0x1000000 || num_sectors == 0 || content_size != isz)
++    {
++        sim65_eprintf(s, "%s: invalid ATR image size (%d)", file_name, isz);
++        fclose(f);
++        return 1;
++    }
++    // Allocate new storage, zeroing the unused tail of sectors 1..3 when
++    // the image stores only 128 bytes for them.
++    uint8_t *data = calloc((size_t)ssz * num_sectors, 1);
++    if (!data)
++    {
++        sim65_eprintf(s, "%s: out of memory", file_name);
++        fclose(f);
++        return 1;
++    }
++    // Read 3 first sectors
++    for (unsigned i = 0; i < num_sectors; i++)
++    {
++        if (1 != fread(data + ssz * i, (i < 3 && first_short) ? 128 : ssz, 1, f))
+         {
+-            sim65_eprintf(s, "%s: out of memory", file_name);
++            sim65_eprintf(s, "%s: ATR file too short at sector %u", file_name, i + 1);
++            free(data);
+             fclose(f);
+             return 1;
+         }
+-        // Read 3 first sectors
+-        for (unsigned i = 0; i < num_sectors; i++)
++    }
++    fclose(f);
++
++    char *path = dup_string(file_name);
++    if (!path)
++    {
++        sim65_eprintf(s, "%s: out of memory", file_name);
++        free(data);
++        return 1;
++    }
++
++    // Ok, copy to image
++    struct disk_slot tmp = { 0 };
++    tmp.data             = data;
++    memcpy(tmp.header, hdr, sizeof(tmp.header));
++    tmp.path       = path;
++    tmp.sec_size   = ssz;
++    tmp.sec_count  = num_sectors;
++    tmp.present    = 1;
++    tmp.owns_data  = 1;
++    tmp.has_header = 1;
++    tmp.dirty      = 0;
++    clear_slot(&disks[unit - 1]);
++    disks[unit - 1] = tmp;
++    sim65_dprintf(s, "loaded '%s' into D%d: %d sectors of %d bytes", file_name,
++                  unit, num_sectors, ssz);
++    return 0;
++}
++
++// Compatibility wrapper: load a disk image into unit 1
++int atari_sio_load_image(sim65 s, const char *file_name)
++{
++    return atari_sio_add_disk(s, 1, file_name);
++}
++
++// Add a blank disk with the given geometry to a disk unit
++int atari_sio_add_blank_disk(sim65 s, int unit, unsigned sector_size,
++                             unsigned sector_count)
++{
++    if (!valid_unit(unit))
++    {
++        sim65_eprintf(s, "invalid SIO disk unit %d", unit);
++        return 1;
++    }
++    if (sector_size != 128 && sector_size != 256)
++    {
++        sim65_eprintf(s, "unsupported disk sector size (%u)", sector_size);
++        return 1;
++    }
++    if (sector_count < 1 || sector_count > 0xFFFF)
++    {
++        sim65_eprintf(s, "invalid disk sector count (%u)", sector_count);
++        return 1;
++    }
++    unsigned first_sectors = sector_count < 3 ? sector_count : 3;
++    unsigned content_size  = sector_count * sector_size - first_sectors * (sector_size - 128);
++    if (content_size >= 0x1000000)
++    {
++        sim65_eprintf(s, "disk image too large (%u sectors)", sector_count);
++        return 1;
++    }
++    uint8_t *data = calloc((size_t)sector_size * sector_count, 1);
++    if (!data)
++    {
++        sim65_eprintf(s, "out of memory");
++        return 1;
++    }
++    struct disk_slot tmp = { 0 };
++    tmp.data             = data;
++    tmp.sec_size         = sector_size;
++    tmp.sec_count        = sector_count;
++    tmp.present          = 1;
++    tmp.owns_data        = 1;
++    tmp.dirty            = 0;
++    clear_slot(&disks[unit - 1]);
++    disks[unit - 1] = tmp;
++    sim65_dprintf(s, "added blank disk in D%d: %u sectors of %u bytes", unit,
++                  sector_count, sector_size);
++    return 0;
++}
++
++void atari_sio_remove_disk(sim65 s, int unit)
++{
++    (void)s;
++    if (valid_unit(unit))
++        clear_slot(&disks[unit - 1]);
++}
++
++int atari_sio_has_disk(sim65 s, int unit)
++{
++    (void)s;
++    return valid_unit(unit) && disks[unit - 1].present;
++}
++
++uint8_t *atari_sio_get_disk_data(sim65 s, int unit)
++{
++    (void)s;
++    if (!valid_unit(unit) || !disks[unit - 1].present)
++        return 0;
++    return disks[unit - 1].data;
++}
++
++unsigned atari_sio_get_disk_sector_size(sim65 s, int unit)
++{
++    (void)s;
++    if (!valid_unit(unit) || !disks[unit - 1].present)
++        return 0;
++    return disks[unit - 1].sec_size;
++}
++
++unsigned atari_sio_get_disk_sector_count(sim65 s, int unit)
++{
++    (void)s;
++    if (!valid_unit(unit) || !disks[unit - 1].present)
++        return 0;
++    return disks[unit - 1].sec_count;
++}
++
++// Write a disk slot to an ATR file.
++static int write_slot_to_file(sim65 s, struct disk_slot *d, const char *file_name)
++{
++    unsigned first_sectors = d->sec_count < 3 ? d->sec_count : 3;
++
++    // For 256-byte disks, use full 256-byte sectors for the first three
++    // sectors only if any data was stored past the 128-byte area.
++    int padded_first = 0;
++    if (d->sec_size > 128)
++    {
++        for (unsigned i = 0; i < first_sectors && !padded_first; i++)
+         {
+-            if (1 != fread(data + ssz * i, (i < 3 && pad_size) ? 128 : ssz, 1, f))
++            uint8_t *sector = d->data + (size_t)i * d->sec_size;
++            for (unsigned j = 128; j < d->sec_size; j++)
+             {
+-                sim65_eprintf(s, "%s: ATR file too short at sector %u", file_name, i + 1);
+-                free(data);
+-                fclose(f);
+-                return 1;
++                if (sector[j] != 0)
++                {
++                    padded_first = 1;
++                    break;
++                }
+             }
+         }
++    }
++    unsigned content_size = d->sec_count * d->sec_size - (padded_first ? 0 : first_sectors * (d->sec_size - 128));
++    if (content_size >= 0x1000000 || (content_size & 15) != 0)
++    {
++        sim65_eprintf(s, "invalid disk geometry for write-back");
++        return 1;
++    }
++
++    uint8_t hdr[16];
++    if (d->has_header)
++        memcpy(hdr, d->header, sizeof(hdr));
++    else
++    {
++        memset(hdr, 0, sizeof(hdr));
++        hdr[0] = 0x96;
++        hdr[1] = 0x02;
++        hdr[4] = d->sec_size & 0xFF;
++        hdr[5] = (d->sec_size >> 8) & 0xFF;
++    }
++    // Keep the original header when the layout is unchanged; patch the
++    // image size field if the first-three-sector layout changed.
++    unsigned hdr_size = (hdr[2] << 4) | (hdr[3] << 12) | (hdr[6] << 20);
++    if (!d->has_header || hdr_size != content_size)
++    {
++        unsigned paragraphs = content_size >> 4;
++        hdr[2]              = paragraphs & 0xFF;
++        hdr[3]              = (paragraphs >> 8) & 0xFF;
++        hdr[6]              = (paragraphs >> 16) & 0xFF;
++    }
++
++    FILE *f = fopen(file_name, "wb");
++    if (!f)
++    {
++        sim65_eprintf(s, "can´t write disk image '%s': %s", file_name,
++                      strerror(errno));
++        return 1;
++    }
++    int failed = fwrite(hdr, sizeof(hdr), 1, f) != 1;
++    for (unsigned i = 0; !failed && i < d->sec_count; i++)
++    {
++        unsigned len = (i < 3 && !padded_first) ? 128 : d->sec_size;
++        if (fwrite(d->data + (size_t)i * d->sec_size, len, 1, f) != 1)
++            failed = 1;
++    }
++    if (failed)
++    {
++        int saved = errno;
+         fclose(f);
+-        // Ok, copy to image
+-        if (disk_image.data != default_image_data)
+-            free(disk_image.data);
+-        disk_image.data      = data;
+-        disk_image.sec_size  = ssz;
+-        disk_image.sec_count = num_sectors;
+-        sim65_dprintf(s, "loaded '%s': %d sectors of %d bytes", file_name,
+-                      num_sectors, ssz);
+-        return 0;
++        sim65_eprintf(s, "can´t write disk image '%s': %s", file_name,
++                      strerror(saved ? saved : EIO));
++        return 1;
+     }
++    if (fclose(f) != 0)
++    {
++        sim65_eprintf(s, "can´t write disk image '%s': %s", file_name,
++                      strerror(errno));
++        return 1;
++    }
++    return 0;
++}
++
++int atari_sio_write_back(sim65 s, int unit, const char *file_name)
++{
++    if (!valid_unit(unit) || !disks[unit - 1].present)
++    {
++        sim65_eprintf(s, "no disk in unit %d", unit);
++        return 1;
++    }
++    if (!file_name)
++        return 1;
++    if (write_slot_to_file(s, &disks[unit - 1], file_name))
++        return 1;
++    disks[unit - 1].dirty = 0;
++    return 0;
++}
++
++int atari_sio_write_back_all(sim65 s)
++{
++    int failed = 0;
++    for (int i = 0; i < ATARI_SIO_MAX_UNITS; i++)
++    {
++        struct disk_slot *d = &disks[i];
++        if (!d->present || !d->dirty || !d->path)
++            continue;
++        if (write_slot_to_file(s, d, d->path))
++            failed = 1;
++        else
++            d->dirty = 0;
++    }
++    return failed;
+ }
+ 
+ // Minimal simulation of a disk drive
+ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len, int aux)
+ {
+-    if (unit != 1)
++    if (!valid_unit(unit) || !disks[unit - 1].present)
+         return SIO_ETIME;
++    struct disk_slot *d = &disks[unit - 1];
+ 
+     int rw = stat & 0xC0;
+     switch (cmd)
+@@ -161,33 +466,34 @@ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len
+         case 0x57: // Write with verify
+             if (0x80 != rw)
+                 return SIO_ENAK;
+-            if (aux < 1 || aux > disk_image.sec_count)
++            if (aux < 1 || (unsigned)aux > d->sec_count)
+                 return SIO_ENAK;
+             // First 3 sectors are 128 bytes:
+             if (aux < 4 && len != 128)
+                 return SIO_ENAK;
+-            if (aux > 3 && len != disk_image.sec_size)
++            if (aux > 3 && len != d->sec_size)
+                 return SIO_ENAK;
+ 
+             sim65_dprintf(s, "SIO D%d write sector %d", unit, aux);
+             aux--;
+             for (int i = 0; i < len; i++)
+-                disk_image.data[aux * disk_image.sec_size + i] = sim65_get_byte(s, addr + i);
++                d->data[(size_t)aux * d->sec_size + i] = sim65_get_byte(s, addr + i);
++            d->dirty = 1;
+             return SIO_OK;
+ 
+         case 0x52: // Read
+             if (0x40 != rw)
+                 return SIO_ENAK;
+-            if (aux < 1 || aux > disk_image.sec_count)
++            if (aux < 1 || (unsigned)aux > d->sec_count)
+                 return SIO_ENAK;
+             // First 3 sectors are 128 bytes:
+             if (aux < 4 && len != 128)
+                 return SIO_ENAK;
+-            if (aux > 3 && len != disk_image.sec_size)
++            if (aux > 3 && len != d->sec_size)
+                 return SIO_ENAK;
+             sim65_dprintf(s, "SIO D%d read sector %d", unit, aux);
+             aux--;
+-            sim65_add_data_ram(s, addr, &disk_image.data[aux * disk_image.sec_size], len);
++            sim65_add_data_ram(s, addr, &d->data[(size_t)aux * d->sec_size], len);
+             return SIO_OK;
+ 
+         case 0x53: // Status request
+@@ -197,10 +503,10 @@ static unsigned sio_disk(sim65 s, int unit, int cmd, int stat, int addr, int len
+                 return SIO_ENAK;
+             sim65_dprintf(s, "SIO D%d status", unit);
+             uint8_t status[4] = {
+-                16 + (disk_image.sec_size > 128 ? 32 : 0), // command status - drive active
+-                255,                                       // hardware status - all bits OK
+-                224,                                       // format timeout - standard value
+-                0                                          // - unused -
++                16 + (d->sec_size > 128 ? 32 : 0), // command status - drive active
++                255,                               // hardware status - all bits OK
++                224,                               // format timeout - standard value
++                0                                  // - unused -
+             };
+             sim65_add_data_ram(s, addr, status, 4);
+             return SIO_OK;
+@@ -298,6 +604,15 @@ static int sim_DINITV(sim65 s, struct sim65_reg *regs, unsigned addr, int data)
+ 
+ void atari_sio_init(sim65 s)
+ {
++    // Reset disk slots and install the default in-memory disk in D1
++    for (int i = 0; i < ATARI_SIO_MAX_UNITS; i++)
++        clear_slot(&disks[i]);
++    memset(default_image_data, 0, sizeof(default_image_data));
++    disks[0].data      = default_image_data;
++    disks[0].sec_size  = 128;
++    disks[0].sec_count = 720;
++    disks[0].present   = 1;
++
+     // SIOV
+     add_rts_callback(s, SIOV, 1, sim_SIOV);
+     // DSKINV - used by MyDOS
+@@ -335,6 +650,8 @@ static int sio_emu_read_sector(sim65 s, int sect, int addr)
+ 
+ enum sim65_error atari_sio_boot(sim65 s)
+ {
++    if (!atari_sio_has_disk(s, 1))
++        return sim65_err_user;
+     enum sim65_error e;
+     // Set boot flag to 0
+     poke(s, 0x09, 0);
+diff --git a/src/atsio.h b/src/atsio.h
+index 8114896..6089111 100644
+--- a/src/atsio.h
++++ b/src/atsio.h
+@@ -18,10 +18,44 @@
+ #pragma once
+ 
+ #include "sim65.h"
++#include <stdint.h>
+ 
+-// Init SIO emulation
++// Maximum number of emulated SIO disk units (D1..D8).
++#define ATARI_SIO_MAX_UNITS 8
++
++// Init SIO emulation, installing the default in-memory disk in unit 1.
+ void atari_sio_init(sim65 s);
+-// Boot from loaded disk image
++// Boot from the disk image in unit 1.
+ enum sim65_error atari_sio_boot(sim65 s);
+-// Load a disk image
++// Load a disk image into unit 1 (compatibility wrapper).
+ int atari_sio_load_image(sim65 s, const char *file_name);
++
++// Add or replace the disk in 'unit' (1..8) from an ATR file.
++// Fails if the same file path is already loaded in another unit.
++// Returns 0 on success, non-zero on error.
++int atari_sio_add_disk(sim65 s, int unit, const char *file_name);
++// Add or replace the disk in 'unit' with a blank disk of the given geometry.
++// 'sector_size' must be 128 or 256 and 'sector_count' at least 1.
++// Returns 0 on success, non-zero on error.
++int atari_sio_add_blank_disk(sim65 s, int unit, unsigned sector_size,
++                             unsigned sector_count);
++// Remove the disk from 'unit' and release its storage.
++void atari_sio_remove_disk(sim65 s, int unit);
++// Write the disk in 'unit' to 'file_name' in ATR format.
++// A successful write-back clears the modified flag.
++// Returns 0 on success, non-zero on error.
++int atari_sio_write_back(sim65 s, int unit, const char *file_name);
++// Write all modified disks loaded from host files back to their original
++// paths.  Errors are reported to standard error and remaining disks are
++// still written.  Returns 0 if all writes succeeded, non-zero otherwise.
++int atari_sio_write_back_all(sim65 s);
++// Return non-zero if a disk is present in 'unit'.
++int atari_sio_has_disk(sim65 s, int unit);
++// Access the in-memory disk buffer, or NULL when no disk is present.
++// The buffer has 'sector_size' bytes per sector; sectors 1..3 use only the
++// first 128 bytes of their slot.  Direct modifications do not set the
++// modified flag.
++uint8_t *atari_sio_get_disk_data(sim65 s, int unit);
++// Return the geometry of the disk in 'unit', or 0 when no disk is present.
++unsigned atari_sio_get_disk_sector_size(sim65 s, int unit);
++unsigned atari_sio_get_disk_sector_count(sim65 s, int unit);
+diff --git a/src/main.c b/src/main.c
+index 8f6b63f..10b9dfe 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -16,6 +16,7 @@
+  * with this program.  If not, see <http://www.gnu.org/licenses/>
+  */
+ #include "atari.h"
++#include "atsio.h"
+ #include "cart.h"
+ #include "sim65.h"
+ #include <getopt.h>
+@@ -48,8 +49,10 @@ static void print_help(void)
+                     " -D: Don´t emulate DOS device.\n"
+                     " -o <opt>:  Set advanced emulation options.\n"
+                     " -R <path>: Set a root path for emulated DOS device.\n"
+-                    " -I <file>: Loads a disk image for SIO emulation.\n"
+-                    "            If no executable is given, boots from this image.\n"
++                    " -I <file>: Add a disk image for SIO emulation to the next unit\n"
++                    "            (D1..D8). Repeatable; use -I- to leave the unit empty.\n"
++                    "            If no executable is given, boots from D1 when present.\n"
++                    " -W: Write modified disk images back to their original ATR files.\n"
+                     " -C <file>: Loads a CART cartridge image (types 1, 2, 12, 13, 15).\n"
+                     "            If no executable/image is given, boots from the cartridge.\n"
+                     " -e <lvl> : Sets the error level to 'none', 'mem' or 'full'\n"
+@@ -247,10 +250,13 @@ int main(int argc, char **argv)
+     int opt;
+     prog_name            = argv[0];
+     unsigned rom         = 0;
+-    const char *profname = 0, *profdata = 0, *load_img = 0;
++    const char *profname = 0, *profdata = 0;
+     const char *cart_file = 0, *rootpath = 0;
+-    emu_options opts = { .get_char = 0, .put_char = 0, .flags = 0 };
+-    sim65 s          = sim65_new();
++    const char *disk_imgs[ATARI_SIO_MAX_UNITS] = { 0 };
++    int n_disks                                = 0;
++    int write_back                             = 0;
++    emu_options opts                           = { .get_char = 0, .put_char = 0, .flags = 0 };
++    sim65 s                                    = sim65_new();
+ 
+     if (!s)
+         exit_error("internal error");
+@@ -262,7 +268,7 @@ int main(int argc, char **argv)
+         exit_error("out of memory");
+     int nbp = 0;
+ 
+-    while ((opt = getopt(argc, argv, "t:dbhr:l:e:p:P:I:DR:o:B:C:")) != -1)
++    while ((opt = getopt(argc, argv, "t:dbhr:l:e:p:P:I:DR:o:B:C:W")) != -1)
+     {
+         switch (opt)
+         {
+@@ -276,8 +282,23 @@ int main(int argc, char **argv)
+             case 'D': // no dos
+                 opts.flags |= atari_opt_no_dos;
+                 break;
+-            case 'I': // load image
+-                load_img = optarg;
++            case 'I': // load image into the next disk unit
++                if (n_disks >= ATARI_SIO_MAX_UNITS)
++                    print_error("too many disk images (maximum 8)");
++                if (strcmp(optarg, "-") == 0)
++                    disk_imgs[n_disks++] = 0;
++                else
++                {
++                    for (int i = 0; i < n_disks; i++)
++                    {
++                        if (disk_imgs[i] && strcmp(disk_imgs[i], optarg) == 0)
++                            print_error("duplicate disk image path");
++                    }
++                    disk_imgs[n_disks++] = optarg;
++                }
++                break;
++            case 'W': // write back modified disk images
++                write_back = 1;
+                 break;
+             case 'C': // load cartridge
+                 cart_file = optarg;
+@@ -341,7 +362,7 @@ int main(int argc, char **argv)
+         print_error("only one filename allowed");
+     else if (optind < argc)
+         fname = argv[optind];
+-    else if (!load_img && !cart_file)
++    else if (!n_disks && !cart_file)
+         print_error("missing filename");
+ 
+     // Load cartridge image before initializing the Atari memory map
+@@ -366,10 +387,19 @@ int main(int argc, char **argv)
+             atari_dos_add_cmdline(s, argv[i]);
+     }
+ 
+-    // Load disk image
+-    if (load_img)
+-        if (atari_load_image(s, load_img))
+-            exit_error("can't load disk image");
++    // Load disk images; explicit -I options replace the default D1 disk.
++    if (n_disks)
++    {
++        for (int unit = 1; unit <= ATARI_SIO_MAX_UNITS; unit++)
++            atari_sio_remove_disk(s, unit);
++        for (int i = 0; i < n_disks; i++)
++        {
++            if (!disk_imgs[i])
++                continue;
++            if (atari_sio_add_disk(s, i + 1, disk_imgs[i]))
++                exit_error("can't load disk image");
++        }
++    }
+ 
+     // Set profile info
+     if (profname || profdata)
+@@ -388,34 +418,48 @@ int main(int argc, char **argv)
+         sim65_dprintf(s, "Error setting signal handler.");
+ 
+     // Read and execute file
+-    enum sim65_error e;
++    enum sim65_error e    = sim65_err_none;
++    const char *run_error = 0;
+     if (rom)
+     {
+         e = atari_rom_load(s, rom, fname);
+         if (e == sim65_err_user)
+-            exit_error("error reading ROM file");
++            run_error = "error reading ROM file";
+     }
+     else if (fname)
+     {
+         // Load file without checking
+         e = atari_xex_load(s, fname, 0);
+         if (e == sim65_err_user)
+-            exit_error("error reading binary file");
++            run_error = "error reading binary file";
+     }
+-    else if (load_img)
++    else if (n_disks && atari_sio_has_disk(s, 1))
+     {
+         e = atari_boot_image(s);
+         if (e == sim65_err_user)
+-            exit_error("error booting from disk image");
++            run_error = "error booting from disk image";
+     }
+     else if (cart_file)
+     {
+         e = atari_cart_boot(s);
+         if (e == sim65_err_user)
+-            exit_error("error booting from cartridge");
++            run_error = "error booting from cartridge";
+     }
++    else if (n_disks)
++        run_error = "cannot boot: no disk image in unit 1";
+     else
+         e = sim65_err_user;
++
++    if (run_error)
++    {
++        if (write_back)
++            atari_sio_write_back_all(s);
++        sim65_free(s);
++        if (trace_file)
++            fclose(trace_file);
++        exit_error(run_error);
++    }
++
+     // start
+     if (e == sim65_err_cycle_limit)
+     {
+@@ -436,8 +480,11 @@ int main(int argc, char **argv)
+         sim65_save_profile_data(s, profdata);
+     if (profname)
+         store_prof(profname, s);
++    int write_failed = 0;
++    if (write_back && atari_sio_write_back_all(s))
++        write_failed = 1;
+     sim65_free(s);
+     if (trace_file)
+         fclose(trace_file);
+-    return 0;
++    return write_failed ? 1 : 0;
+ }

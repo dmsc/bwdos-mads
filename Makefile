@@ -74,6 +74,8 @@ ATR=bwdos.atr
 # Build tools
 MADS=mads
 MKATR=mkatr
+PYTHON=python3
+ATARISIM ?= $(firstword $(wildcard ../mini65-work/build/atarisim) atarisim)
 
 #######################################################################
 # Main rules
@@ -93,6 +95,21 @@ OUT=\
 
 # Main rule: build the ATR image
 all: $(O_ATR)
+
+# Run the BW-DOS test suite under atarisim
+.PHONY: test profile
+test: all
+	$(PYTHON) tests/run_tests.py --mads $(MADS) --mkatr $(MKATR) \
+		--atarisim $(ATARISIM) --build-dir $(BUILD)/tests
+
+# Run tests with accumulated atarisim profile and coverage summary
+profile: all
+	$(PYTHON) tests/run_tests.py --mads $(MADS) --mkatr $(MKATR) \
+		--atarisim $(ATARISIM) --build-dir $(BUILD)/tests --profile
+	$(PYTHON) tests/profile_coverage.py \
+		--profile $(BUILD)/tests/atarisim-profile.prof \
+		--lst $(LST)/xbw14d.lst --lab $(LST)/xbw14d.lab \
+		--out $(BUILD)/tests/profile-coverage.txt
 
 # Build boot-able DOS disk image
 $(O_ATR): $(OUT) | $(BUILD)

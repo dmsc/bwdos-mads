@@ -10,6 +10,10 @@ There is a makefile to assemble all sources, just type `make` to generate all
 the bianry files in the `build/disk` folder and build and a disk image using
 the `mkatr` tool.
 
+There is also an automated test suite under `tests/` that runs the DOS under
+`atarisim`; run `make test` (or `make profile` for accumulated profiling),
+see `tests/README.md` for requirements and details.
+
 Changes from BW-DOS 1.3
 -----------------------
 

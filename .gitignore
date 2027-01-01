@@ -3,3 +3,5 @@
 *.obx
 *.lst
 build/
+__pycache__/
+*.pyc
