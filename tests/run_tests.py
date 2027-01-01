@@ -1134,6 +1134,80 @@ TESTS_DEFS_EXTRA14 = [
 TESTS_DEFS += TESTS_DEFS_EXTRA14
 
 
+CPRUN_BYTES = bytes.fromhex(
+    # long segment $2000-$2004: INC $A2; JMP ($000A)
+    "ffff00200420e6a26c0a00"
+    # short segment $02E0-$02E1: RUN vector -> $2000
+    "e002e1020020"
+)
+CPRUN_STARTUP = (
+    b"LOAD D1:CPRUN.COM\x9b"
+    b"RUN 2000\x9b"
+    b"RUN\x9b"
+    b"TEST\x9b"
+)
+
+
+def cprun_fixtures(b, geom):
+    b.root.add_file("CPRUN.COM", CPRUN_BYTES)
+
+
+def cprun_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": CPRUN_STARTUP,
+        "TEST.COM": test_com,
+        "CPRUN.COM": CPRUN_BYTES,
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA15 = [
+    TestDef(
+        name="cprun",
+        asm="test_cprun.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=cprun_fixtures,
+        expected=cprun_expected,
+        startup=CPRUN_STARTUP,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA15
+
+
+CLI_BASERR_STARTUP = b"BASIC BAD\x9b"
+
+
+def clierrbas_fixtures(b, geom):
+    b.root.add_file("README.TXT", CLI_README)
+
+
+def clierrbas_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": CLI_BASERR_STARTUP,
+        "TEST.COM": test_com,
+        "README.TXT": CLI_README,
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA16 = [
+    TestDef(
+        name="clierrbas",
+        asm="test_cli.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=clierrbas_fixtures,
+        expected=clierrbas_expected,
+        startup=CLI_BASERR_STARTUP,
+        stdin_data=b"TEST\n",
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA16
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mads", default=os.environ.get("MADS", "mads"))
