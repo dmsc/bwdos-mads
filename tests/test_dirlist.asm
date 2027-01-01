@@ -72,6 +72,7 @@ start:
 	EXPECT_STR short_alpha, 18
 	EXPECT_STR short_prot, 18
 	EXPECT_STR short_beta, 18
+	EXPECT_STR short_big, 18
 	EXPECT_STR short_dira, 18
 	EXPECT_STR short_free, 14
 
@@ -538,6 +539,7 @@ short_beta DTA C'  BETA    TXT 002',$9B
 short_dira DTA C'  DIRA    '
 	DTA	$C4,$C9,$D2
 	DTA	C' 001',$9B
+short_big DTA C'  BIG     DAT 256',$9B
 short_free DTA C' FREE SECTORS',$9B
 
 long_volume DTA C'Volume:    LISTVOL ',$9B

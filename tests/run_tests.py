@@ -1145,6 +1145,8 @@ def dirlist_fixtures(b, geom):
     b.root.add_file("ALPHA.DAT", b"ALPHA!")
     b.root.add_file("PROT.DAT", b"PROTECTED", attrs=1)
     b.root.add_file("BETA.TXT", DIRLIST_BETA)
+    ssz = GEOMETRIES[geom][1]
+    b.root.add_file("BIG.DAT", b"A" * (255 * ssz + 1))
     dira = b.root.add_dir("DIRA")
     dira.add_file("A.DAT", b"A")
     sub = dira.add_dir("SUB")
@@ -1152,6 +1154,7 @@ def dirlist_fixtures(b, geom):
 
 
 def dirlist_expected(test_com, dos_data, geom):
+    ssz = GEOMETRIES[geom][1]
     files = {
         "DOS/XBW14D.DOS": dos_data,
         "STARTUP.BAT": b"TEST\x9b",
@@ -1159,6 +1162,7 @@ def dirlist_expected(test_com, dos_data, geom):
         "ALPHA.DAT": b"ALPHA!",
         "PROT.DAT": b"PROTECTED",
         "BETA.TXT": DIRLIST_BETA,
+        "BIG.DAT": b"A" * (255 * ssz + 1),
         "DIRA/A.DAT": b"A",
         "DIRA/SUB/B.DAT": b"B",
     }
@@ -1409,6 +1413,115 @@ TESTS_DEFS_EXTRA20 = [
     ),
 ]
 TESTS_DEFS += TESTS_DEFS_EXTRA20
+
+
+def edge_fixtures(b, geom):
+    dos = next(ch for ch in b.root.entries
+               if ch.name == atrfs.atari_name("DOS"))
+    dos.add_file("FALLBACK.DAT", b"FALLBACK")
+    b.root.add_file("F1.DAT", b"HELLO")
+    b.root.add_dir("PDIR", attrs=1)
+
+
+def edge_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "DOS/FALLBACK.DAT": b"FALLBACK",
+        "STARTUP.BAT": b"TEST\x9b",
+        "TEST.COM": test_com,
+        "F1.DAT": b"HELLO",
+        "WO.DAT": b"",
+    }
+    return files, {"DOS", "PDIR"}
+
+
+TESTS_DEFS_EXTRA21 = [
+    TestDef(
+        name="edge",
+        asm="test_edge.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=edge_fixtures,
+        expected=edge_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA21
+
+
+def eof_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": b"TEST\x9b",
+        "TEST.COM": test_com,
+        "HCOPY.TXT": b"",
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA22 = [
+    TestDef(
+        name="eof",
+        asm="test_eof.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        expected=eof_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA22
+
+
+def bigwrite_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": b"TEST\x9b",
+        "TEST.COM": test_com,
+        "BIGF.DAT": atrfs.pattern_bytes(65536, 0x33),
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA23 = [
+    TestDef(
+        name="bigwrite",
+        asm="test_bigwrite.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        expected=bigwrite_expected,
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA23
+
+
+CLI2_STARTUP = b"-NOPE\x9b"
+
+
+def cli2_fixtures(b, geom):
+    b.root.add_file("README.TXT", CLI_README)
+
+
+def cli2_expected(test_com, dos_data, geom):
+    files = {
+        "DOS/XBW14D.DOS": dos_data,
+        "STARTUP.BAT": CLI2_STARTUP,
+        "TEST.COM": test_com,
+        "README.TXT": CLI_README,
+    }
+    return files, {"DOS"}
+
+
+TESTS_DEFS_EXTRA24 = [
+    TestDef(
+        name="cli2",
+        asm="test_cli.asm",
+        geoms=["sd", "dd"],
+        checkpoint_geoms=[],
+        fixtures=cli2_fixtures,
+        expected=cli2_expected,
+        startup=CLI2_STARTUP,
+        stdin_data=b"D1:\nBASIC ON\nBASIC OFF\nTEST\n",
+    ),
+]
+TESTS_DEFS += TESTS_DEFS_EXTRA24
 
 
 def main() -> int:
