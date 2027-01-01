@@ -219,12 +219,12 @@ start:
 	LDX	#$60
 	JSR	t_open
 	JSR	t_check_ok
-	; ch6 open DIRA raw
+	; ch6 open DIRA raw via direct-subdirectory mode (+32)
 	LDA	#<dira_name
 	STA	T_NAME
 	LDA	#>dira_name
 	STA	T_NAME+1
-	LDA	#$1C
+	LDA	#$2C
 	LDX	#$70
 	JSR	t_open
 	JSR	t_check_ok
@@ -246,7 +246,8 @@ start:
 	JSR	t_open
 	JSR	t_check_ok
 
-	; read root dir pseudo entry
+	; default raw-directory position is 23 (after the pseudo-entry):
+	; read the first root entry (DOS) on ch5
 	LDA	#<buf
 	STA	T_BUF
 	LDA	#>buf
@@ -258,18 +259,86 @@ start:
 	LDX	#$60
 	JSR	t_read
 	JSR	t_check_ok
-	; flags should be $28, name "MAIN"
 	LDA	buf
 	SETEXP $28
 	JSR	t_check_a
 	LDA	buf+6
-	SETEXP 'M'
+	SETEXP 'D'
+	JSR	t_check_a
+	LDA	buf+7
+	SETEXP 'O'
+	JSR	t_check_a
+	LDA	buf+8
+	SETEXP 'S'
+	JSR	t_check_a
+
+	; first DIRA entry DA.DAT on ch6 while ch5/ch1/ch3 open
+	LDA	#<buf
+	STA	T_BUF
+	LDA	#>buf
+	STA	T_BUF+1
+	LDA	#23
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$70
+	JSR	t_read
+	JSR	t_check_ok
+	LDA	buf
+	SETEXP $08
+	JSR	t_check_a
+	LDA	buf+6
+	SETEXP 'D'
 	JSR	t_check_a
 	LDA	buf+7
 	SETEXP 'A'
 	JSR	t_check_a
+	LDA	buf+8
+	SETEXP ' '
+	JSR	t_check_a
+	LDA	buf+14
+	SETEXP 'D'
+	JSR	t_check_a
+	LDA	buf+15
+	SETEXP 'A'
+	JSR	t_check_a
+	LDA	buf+16
+	SETEXP 'T'
+	JSR	t_check_a
 
-	; read DIRA pseudo entry on ch6 -> name "DIRA"
+	; read next root entry (STARTUP.BAT) on ch5
+	LDA	#<buf
+	STA	T_BUF
+	LDA	#>buf
+	STA	T_BUF+1
+	LDA	#23
+	STA	T_LEN
+	LDA	#0
+	STA	T_LEN+1
+	LDX	#$60
+	JSR	t_read
+	JSR	t_check_ok
+	LDA	buf
+	SETEXP $08
+	JSR	t_check_a
+	LDA	buf+6
+	SETEXP 'S'
+	JSR	t_check_a
+	LDA	buf+7
+	SETEXP 'T'
+	JSR	t_check_a
+	LDA	buf+8
+	SETEXP 'A'
+	JSR	t_check_a
+
+	; POINT ch6 back to 0 and read DIRA pseudo-entry
+	LDA	#0
+	STA	T_POS
+	STA	T_POS+1
+	STA	T_POS+2
+	LDX	#$70
+	JSR	t_point
+	JSR	t_check_ok
 	LDA	#<buf
 	STA	T_BUF
 	LDA	#>buf
@@ -295,56 +364,6 @@ start:
 	JSR	t_check_a
 	LDA	buf+9
 	SETEXP 'A'
-	JSR	t_check_a
-
-	; read next root entry (DOS) on ch5
-	LDA	#<buf
-	STA	T_BUF
-	LDA	#>buf
-	STA	T_BUF+1
-	LDA	#23
-	STA	T_LEN
-	LDA	#0
-	STA	T_LEN+1
-	LDX	#$60
-	JSR	t_read
-	JSR	t_check_ok
-	LDA	buf
-	SETEXP $28
-	JSR	t_check_a
-	LDA	buf+6
-	SETEXP 'D'
-	JSR	t_check_a
-	LDA	buf+7
-	SETEXP 'O'
-	JSR	t_check_a
-	LDA	buf+8
-	SETEXP 'S'
-	JSR	t_check_a
-
-	; read first DIRA entry DA.DAT on ch6 while ch5/ch1/ch3 open
-	LDA	#<buf
-	STA	T_BUF
-	LDA	#>buf
-	STA	T_BUF+1
-	LDA	#23
-	STA	T_LEN
-	LDA	#0
-	STA	T_LEN+1
-	LDX	#$70
-	JSR	t_read
-	JSR	t_check_ok
-	LDA	buf
-	SETEXP $08
-	JSR	t_check_a
-	LDA	buf+6
-	SETEXP 'D'
-	JSR	t_check_a
-	LDA	buf+7
-	SETEXP 'A'
-	JSR	t_check_a
-	LDA	buf+8
-	SETEXP ' '
 	JSR	t_check_a
 
 	; read 4 bytes from ch1 R1 (offset 0..3) and write 8 bytes OUT2
