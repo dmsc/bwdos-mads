@@ -10,12 +10,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
 
     - name: Install FPC and CURL (to compile mads)
       run: |
         sudo apt-get update
-        sudo apt-get install fp-compiler curl --no-install-recommends
+        sudo apt-get install -y fp-compiler curl --no-install-recommends
 
     - name: Download and compile MADS
       run: |
@@ -30,7 +30,7 @@ jobs:
     - name: Build the ATR image
       run: make MADS=./mads MKATR=mkatr/mkatr
 
-    - uses: actions/upload-artifact@v3
+    - uses: actions/upload-artifact@v4
       with:
         name: bwdos.atr
         path: build/bwdos.atr
