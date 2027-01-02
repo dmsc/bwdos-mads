@@ -19,8 +19,8 @@ Changes from BW-DOS 1.3
 
 ### Changes to the resident DOS and command processor
 
-* Reduced memory usage: new version has `MEMLO` at $1E93, 53 bytes less than
-  the original. Also, the disk file is 191 bytes shorter.
+* Reduced memory usage: new version has `MEMLO` at $1E91, 55 bytes less than
+  the original. Also, the disk file is 193 bytes shorter.
 
 * Modern syntax for the commands.
 
